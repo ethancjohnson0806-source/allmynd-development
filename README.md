@@ -72,9 +72,9 @@ The terminal runner includes additional commands from the latest phone source sy
 - `/map` writes an interactive HTML snapshot under `mind_maps/` and serves it on loopback (`127.0.0.1`) for the local browser. The map can contain learned words and recent-memory positions; treat the generated file as private and do not publish it.
 - `/why` prints an approximate per-word score breakdown for the previous reply. It uses the state immediately after that reply, so it is a diagnostic proxy, not a causal explanation of why a word was selected.
 
-The sample below was captured from a fresh, disposable 11-turn run using generic test messages; no phone save or conversation log was loaded. Real session maps can contain user-specific words and memory positions, so do not publish them.
+The sample below was captured from a fresh, disposable 11-turn run using generic test messages, with the hills terrain mode and pink path enabled; camera spin was paused for the capture. No phone save or conversation log was loaded. Real session maps can contain user-specific words and memory positions, so do not publish them.
 
-![Sample AllMyND field map from a disposable local demo run](docs/assets/allmynd-fieldmap-demo.png)
+![Sample AllMyND field map with hills terrain and pink path lines enabled](docs/assets/allmynd-fieldmap-demo.png)
 
 Generated maps, quantum/focus/fluency sidecars, and landmark migration backups are ignored by Git.
 

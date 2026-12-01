@@ -1,13 +1,21 @@
 # ALIEN MIND / ALL MY'ND — Unified Changelog & Build Queue
 
-*Last updated: 2026-09-04. This file merges the old
+*Last updated: 2026-11-30. This file merges the old
 `ALIEN_MIND_CHANGELOG.md` (monolith history) and `BUILD_QUEUE-19-1.md`
-(split-project handoff log) into one place, plus a full fresh code audit
-from this session. Going forward, update this single file instead of
+(split-project handoff log) into one place, plus the code audit completed
+on 2026-09-04. Going forward, update this single file instead of
 maintaining two documents — archive the old build queue rather than
 deleting it.*
 
 ---
+
+## 2026-11-30 — Sync latest user-provided Termux source snapshot
+
+Synced the verified Python source changes from `allmynd_phone_20261130_1626.zip` into the existing phone-sync review branch while retaining repository-only files. The archive SHA-256 is recorded in `STATE_NOTES.md`. Three existing modules changed (`allmynd/mind.py`, `allmynd/plan.py`, and `run.py`), and five modules were added for map focus, fluency, self-report, learned sentence shapes, and dialogue-turn observations. The per-install `allmynd/vessels/node_id.txt` was excluded. The `/why` command is documented as an approximate post-reply score diagnostic, not causal feature attribution. README wording describes implementation behavior without claiming scientific validation, comprehension, or consciousness. `CITATION.cff` records existing repository metadata. Regression tests cover the new modules, a real-turn integration path, and private focus/fluency sidecar persistence. A labeled map screenshot was captured from a disposable 11-turn run, with no phone save or conversation log loaded. Verification passed: `python3 -m compileall -q .`, all 17 tests, `md5sum -c MD5SUMS.txt`, and `git diff --check`. The update remains open for review and is not merged.
+
+## 2026-11-12 — Sync user-provided phone source snapshot
+
+Synced the code/model files from `allmynd_phone_20261109_0941.zip` into the development repository while retaining repository-only docs, tests, packaging, and CI files. Four existing source modules changed (`allmynd/mind.py`, `run.py`, `semantic_engine/quantum.py`, `semantic_engine/query.py`); three source modules were added (`allmynd/fieldmap.py`, `allmynd/plan.py`, `semantic_engine/lqe_core/stabilizer.py`). The added work includes the `/map`, `/plan`, and `/teach` phone commands, planning and observation features, persistence extensions, and an experimental stabilizer simulator/router. The persistent mind state still uses the statevector runtime path; the stabilizer simulator is not yet active there. The archive's `allmynd/vessels/node_id.txt` was deliberately excluded as per-install runtime identity. `STATE_NOTES.md` records provenance and `MD5SUMS.txt` was refreshed. Verification passed: `python3 -m compileall -q .`, all 9 unit tests, `md5sum -c MD5SUMS.txt`, and `git diff --check`. This entry does not claim scientific validation or production readiness.
 
 ## READ THIS FIRST — the two lineages
 

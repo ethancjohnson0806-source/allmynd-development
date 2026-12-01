@@ -39,7 +39,7 @@ The root `quantum_state.py` is a legacy standalone implementation retained for h
 
 This is a research artifact, not a finished agent or production system. It runs and has been tested through source-level smoke checks, but passing those checks does not establish scientific validity, consciousness, general intelligence, or production readiness.
 
-The current supplied snapshot includes the latest merged AllMyND fixes recorded in `STATE_NOTES.md`, including noise modes, logging serialization, memory capacity, coherence reporting, save safety, repeat-bias suppression, and reflective voice behavior.
+The current development snapshot and its provenance are recorded in `STATE_NOTES.md` and `ALLMYND_CHANGELOG.md`. Experimental behavior is documented as implementation, not as evidence of understanding or subjective experience.
 
 ## Quick start
 
@@ -63,6 +63,27 @@ python mind_server.py
 
 Then open <http://127.0.0.1:8080>.
 
+## Phone runner commands
+
+The terminal runner includes additional commands from the latest phone source sync:
+
+- `/plan on` or `/plan off` enables or disables the experimental sentence-planning candidate.
+- `/teach <text-file>` reads a local text file as learning input (up to 400 passages per call); it changes mind state, so use `/save` if you want to keep the result.
+- `/map` writes an interactive HTML snapshot under `mind_maps/` and serves it on loopback (`127.0.0.1`) for the local browser. The map can contain learned words and recent-memory positions; treat the generated file as private and do not publish it.
+- `/why` prints an approximate per-word score breakdown for the previous reply. It uses the state immediately after that reply, so it is a diagnostic proxy, not a causal explanation of why a word was selected.
+
+The sample below was captured from a fresh, disposable 11-turn run using generic test messages, with the hills terrain mode and pink path enabled; camera spin was paused for the capture. No phone save or conversation log was loaded. Real session maps can contain user-specific words and memory positions, so do not publish them.
+
+![Sample AllMyND field map with hills terrain and pink path lines enabled](docs/assets/allmynd-fieldmap-demo.png)
+
+Generated maps, quantum/focus/fluency sidecars, and landmark migration backups are ignored by Git.
+
+## Experimental conversation signals
+
+The 2026-11-30 phone snapshot adds experimental candidate-ranking and turn-observation modules. `MapFocus` measures pairwise similarity among known content-word vectors and learns small ranking weights. `Fluency` learns word-order transitions and sentence shapes from received messages and `/teach` text. `LearnedSpeech` can propose one extra sentence assembled from a previously heard shape with rule-based inflection. `SelfReport` proposes short status candidates from local thresholds, while `DialogueSense` counts heuristic question-and-answer turns. These mechanisms are rule-based and nondeterministic in combination; their outputs are not evidence of comprehension or subjective experience.
+
+Runtime state for the focus and fluency modules is stored beside the save file in private JSON sidecars. The sidecars and their temporary files are excluded by `.gitignore`.
+
 ## Development checks
 
 ```bash
@@ -84,10 +105,10 @@ See [`SECURITY.md`](SECURITY.md) for the security boundary.
 
 ## Provenance
 
-`STATE_NOTES.md` records the current snapshot reconstruction and latest applied fix order. `MD5SUMS.txt` records checksums for key files from the supplied snapshot.
+`STATE_NOTES.md` records the current user-provided phone source snapshot and the earlier reconstructed snapshot's historical provenance. `MD5SUMS.txt` records checksums for key source files in the current sync.
 
 `semantic_engine/lqe_core/statevector.py` is vendored from the [Legitimate Quantum Engine](https://github.com/ethancjohnson0806-source/Legitimate-Quantum-Engine) project. If that upstream file changes, re-vendor it as a whole after comparing behavior and tests rather than hand-editing drift.
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+MIT. See [`LICENSE`](LICENSE). Citation metadata for this development snapshot is in [`CITATION.cff`](CITATION.cff).

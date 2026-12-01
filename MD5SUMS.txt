@@ -1,4 +1,10 @@
-d6c5f101e27b482cc544c7e99d96321b  run.py
-e4d98a874abd3730befc1d68b843a22d  allmynd/mind.py
-67fc1fc95c71bc71893e12f1c29c2be9  semantic_engine/quantum.py
-3dedb2e14029bc5ef3296ffb1b4bcecb  semantic_engine/query.py
+b4a92e80e382b1af49740cbeb24968a5  run.py
+8bd9e76c2b525bf2fa68bfcb48e4b2fa  allmynd/mind.py
+3886b8d731f89a137739305227a59bb3  allmynd/plan.py
+eea300c08098d0a62be00699d2692cb7  allmynd/dialogue.py
+6ed62933e94f97b4319028f30509172b  allmynd/fluency.py
+da55ffc9ef89a0faab9c8c580121322e  allmynd/focus.py
+34860c7d29d5dc3bf4a541af800c542e  allmynd/learnedspeech.py
+0661c1ae8665f5572be68e6a9f274539  allmynd/selfreport.py
+0067689e07f75493dba1d405213ea49c  semantic_engine/quantum.py
+eca246d8e57756e9dd0d6736d94bfa0d  semantic_engine/query.py

@@ -175,6 +175,45 @@ class PlanLayer:
         order = [i for i in np.argsort(-s) if words[i] not in avoid][:4]
         return words[rng.choice(order)] if order else None
 
+    def _fill_adj(self, mind, noun, cfield, avoid, rng, prefer=None):
+        """fix_adj_fit: pick a describing word that fits the noun, nudged by the
+        mind's own field, desire and heading. Falls back to the old pick."""
+        if prefer:
+            return prefer
+        words, M = self._pool.get("ADJ", ([], None))
+        if not words:
+            return None
+        try:
+            def z(x):
+                sd = float(np.std(x))
+                return (x - float(np.mean(x))) / sd if sd > 1e-9 else np.zeros(len(x))
+            score = np.zeros(len(words))
+            nv = mind.word_vectors.get(noun)
+            if nv is not None:
+                nv = np.asarray(nv, dtype=np.float64)
+                nn = np.linalg.norm(nv)
+                if nn > 1e-9:
+                    score += 1.0 * z(M @ (nv / nn))
+            if cfield is not None:
+                score += 0.5 * z(M @ cfield)
+            steer = np.zeros(M.shape[1])
+            for vec in (getattr(mind.desire, "vector", None),
+                        getattr(mind.moral_compass, "current_heading", None)):
+                if vec is not None:
+                    v = np.asarray(vec, dtype=np.float64)
+                    n = np.linalg.norm(v)
+                    if n > 0.1:
+                        steer += v / n
+            sn = np.linalg.norm(steer)
+            if sn > 1e-9:
+                score += 0.5 * z(M @ (steer / sn))
+            if not np.any(score):
+                return self._fill("ADJ", cfield, avoid, rng, None)
+            order = [i for i in np.argsort(-score) if words[i] not in avoid][:4]
+            return words[rng.choice(order)] if order else None
+        except Exception:
+            return self._fill("ADJ", cfield, avoid, rng, None)
+
     # ── the plan ─────────────────────────────────────────────────────
     def propose(self, mind, user_input, field, voice_mode, rng=None):
         """Return (text, info) or (None, None). Read-only."""
@@ -210,7 +249,7 @@ class PlanLayer:
         v3 = v if pl else _third(v)
         cop = "are" if pl else "is"
         does = "do" if pl else "does"
-        adj = A()
+        adj = self._fill_adj(mind, n, cfield, avoid, rng, a_adj)  # fix_adj_fit
         adv = D()
         if act == "echo":
             frames = [f"You {v} the {n}.", f"The {n} {v3}.", f"I hear the {n}."]
@@ -228,7 +267,7 @@ class PlanLayer:
                 frames.append(f"The {n} {v3} {adv}.")
         text = rng.choice(frames)
         text = text[0].upper() + text[1:]
-        return text, {"act": act, "anchors": anchors, "text": text}
+        return text, {"act": act, "anchors": anchors, "text": text, "adj": adj}
 
     # ── bookkeeping ──────────────────────────────────────────────────
     def note(self, won):

@@ -35,6 +35,7 @@ SLASH_COMMANDS = {
     "teach":  lambda m: print("  usage: /teach <file>"),
     "plan":   lambda m: print("  " + m.plan_layer.describe() + "   (/plan on | /plan off)"),
     "map":    lambda m: _do_map(m),
+    "why":    lambda m: print(m.why()),  # fix_why
 }
 
 def _do_log(mind):
@@ -284,6 +285,7 @@ def print_commands():
             "teach":  "feed a text file in as lessons",
             "plan":   "sentence planning layer: /plan on|off",
             "map":    "3D snapshot of the field (opens a web page)",
+            "why":    "approximate score breakdown for the previous reply",
             "save":   "persist to disk",
             "quit":   "save and exit",
             "exit":   "save and exit",
@@ -364,4 +366,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -13,4 +13,8 @@ landmarks_old_*.json
 sound_breath_*.wav
 field_ear_*.wav
 *.raw.m4a
+*.focus.json
+*.focus.json.tmp
+*.fluency.json
+*.fluency.json.tmp
 .DS_Store

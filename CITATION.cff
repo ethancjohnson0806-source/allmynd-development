@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "ALL MY'ND"
+authors:
+  - family-names: Johnson
+    given-names: "Ethan C."
+version: "0.1.0.dev0"
+repository-code: "https://github.com/ethancjohnson0806-source/allmynd-development"
+license: MIT

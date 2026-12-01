@@ -39,6 +39,11 @@ import uuid
 import numpy as np
 from collections import defaultdict, deque, Counter
 from allmynd.plan import PlanLayer
+from allmynd.focus import MapFocus  # fix_map_focus
+from allmynd.fluency import Fluency  # fix_fluency
+from allmynd.selfreport import SelfReport  # fix_selfreport
+from allmynd.learnedspeech import LearnedSpeech  # fix_learnedspeech
+from allmynd.dialogue import DialogueSense  # fix_dialogue
 from dataclasses import dataclass, field as dataclass_field
 from typing import Dict, List, Optional, Set, Any, Tuple
 
@@ -2436,6 +2441,7 @@ class IntegratedLearningSystem:
             'signals': {k: v for k, v in learning_signals.items() if v},
             'combined': combined,
         })
+        self.adapt_weights(evaluated=set(learning_signals))  # fix_adapt_weights
         return combined
 
     def _learn_from_presence(self, presence, response_words):
@@ -2591,14 +2597,17 @@ class IntegratedLearningSystem:
         self.learn(0.5, response_words, thought)
         return response
 
-    def adapt_weights(self):
+    def adapt_weights(self, evaluated=None):  # fix_adapt_weights
         if not self.learning_history:
             return
-        latest = self.learning_history[-1]
-        if not latest['signals']:
+        fired = self.learning_history[-1]['signals']
+        checked = set(evaluated) if evaluated else set(fired)
+        if not checked:
             return
         for mode in self.learning_modes:
-            if mode in latest['signals']:
+            if mode not in checked:
+                continue
+            if mode in fired:
                 self.learning_modes[mode] = min(0.5, self.learning_modes[mode] + 0.001)
             else:
                 self.learning_modes[mode] = max(0.05, self.learning_modes[mode] - 0.001)
@@ -3560,6 +3569,11 @@ class AllMynd:
         self.log_path = "mind_log.jsonl"
         self.awareness = SelfAwareness()  # fix_self_awareness: read-only
         self.plan_layer = PlanLayer()  # fix_plan_layer
+        self.map_focus = MapFocus()  # fix_map_focus
+        self.fluency = Fluency()  # fix_fluency
+        self.self_report = SelfReport()  # fix_selfreport
+        self.learned_speech = LearnedSpeech()  # fix_learnedspeech
+        self.dialogue = DialogueSense()  # fix_dialogue
         self._aw_field = None
         self._aw_prev = None
         self._turn_t0 = time.time()
@@ -3771,6 +3785,10 @@ class AllMynd:
         again here would be the log steering behavior, which it must not.
         """
         try:
+            self.dialogue.after_reply(self, user_input, response)  # fix_dialogue
+        except Exception:
+            pass
+        try:
             match = self._last_landmark_match
             aw = self._observe_awareness()
             candidates = getattr(self, "_last_candidate_scores", None)
@@ -3795,6 +3813,11 @@ class AllMynd:
                 "field_meter": getattr(self, "_fm_last", None),
                 "plan": getattr(self, "_plan_last", None),
                 "repeat": getattr(self.window, "_last_repeat", None),
+                "focus": (getattr(getattr(self, "map_focus", None), "last", None) if user_input == getattr(self, "last_user_input", None) else None),
+                "fluency": (getattr(getattr(self, "fluency", None), "last", None) if user_input == getattr(self, "last_user_input", None) else None),
+                "selfreport": (getattr(getattr(self, "self_report", None), "last", None) if user_input == getattr(self, "last_user_input", None) else None),
+                "learned": (getattr(getattr(self, "learned_speech", None), "last", None) if user_input == getattr(self, "last_user_input", None) else None),
+                "dialogue": (getattr(getattr(self, "dialogue", None), "state", None) if user_input == getattr(self, "last_user_input", None) else None),
             }
             with open(self.log_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, default=float) + "\n")
@@ -3930,6 +3953,10 @@ class AllMynd:
         self._fm_last = None  # fix_noise_meter
         if not autonomous:
             self._plan_last = None  # fix_plan_layer
+            self.self_report.last = None  # fix_selfreport: no stale log fields
+            self.learned_speech.last = None
+            self.map_focus.last = None
+            self.fluency.last = None
         self._pending_echo = None
 
         # ─── Phase 1-2: Perceive & Orient ──────────────────────────
@@ -3938,6 +3965,9 @@ class AllMynd:
             self.last_user_input = user_input
             words = user_input.lower().split()
             user_words = [strip_punct(w) for w in words if strip_punct(w)]
+            self.map_focus.learn_reaction(self, user_words)  # fix_map_focus
+            self.fluency.hear(self, user_input)  # fix_fluency
+            self.dialogue.before_reply(self, user_input)  # fix_dialogue
             user_vec = phrase_vector(user_words) if user_words else np.zeros(DIM)
 
             # Novelty: computed BEFORE any word gets auto-added to
@@ -4351,8 +4381,37 @@ class AllMynd:
                 if _pt:
                     candidates.append((_pt, baseline))
                     _plan_idx = len(candidates) - 1
+            _sr_idx = None  # fix_selfreport
+            if not autonomous:
+                try:
+                    _srt = self.self_report.propose(self)
+                except Exception:
+                    _srt = None
+                if _srt:
+                    candidates.append((_srt, baseline))
+                    _sr_idx = len(candidates) - 1
+            _ls_idx = None  # fix_learnedspeech
+            if not autonomous:
+                try:
+                    _lst = self.learned_speech.propose(self, gen_input, settled_field)
+                except Exception:
+                    _lst = None
+                if _lst:
+                    candidates.append((_lst, baseline))
+                    _ls_idx = len(candidates) - 1
             cand_scores = [self._score_candidate(text, baseline)
                            for text, _ in candidates]
+            _mf_feats = None  # fix_map_focus
+            if not autonomous:
+                try:
+                    cand_scores, _mf_feats = self.map_focus.adjust(self, candidates, cand_scores)
+                except Exception:
+                    _mf_feats = None
+            if not autonomous:  # fix_fluency
+                try:
+                    cand_scores = self.fluency.adjust(self, candidates, cand_scores)
+                except Exception:
+                    pass
             best_i = max(range(len(candidates)), key=lambda i: cand_scores[i])
             response, best_post = candidates[best_i]
             self._restore_generation_state(best_post)
@@ -4365,6 +4424,12 @@ class AllMynd:
                         if _w:
                             self.reflector.recent_words.append(_w)
             self._last_candidate_scores = [round(s, 3) for s in cand_scores]
+            if _ls_idx is not None:  # fix_learnedspeech
+                self.learned_speech.note(best_i == _ls_idx)
+            if _sr_idx is not None:  # fix_selfreport
+                self.self_report.note(best_i == _sr_idx)
+            if (not autonomous) and _mf_feats is not None:  # fix_map_focus
+                self.map_focus.learn_choice(self, candidates, _mf_feats, best_i)
 
             # Sometimes the mind names its want out loud. If it is asked
             # what it wants, it answers.
@@ -4564,7 +4629,7 @@ class AllMynd:
                 bias += ternary_dot(heading_ternary, vec) * 0.2
             # Desire: pull toward what the mind wants
             if np.linalg.norm(self.desire.vector) > 0.1:
-                bias += float(np.dot(self.desire.vector, vec)) * 0.12
+                bias += float(np.dot(self.desire.vector, vec)) * getattr(self, "DESIRE_PULL", 0.04)  # fix_desire_pull
             return bias
 
         def pick(role, exclude=None):
@@ -5010,6 +5075,7 @@ class AllMynd:
                     self.word_strength[w] = max(self.word_strength.get(w, 0.0), 1.0)
                     acc += self.word_vectors[w]
             self.learning_system.learn(0.6, words, p)
+            self.fluency.hear(self, p)  # fix_fluency
             used += 1
         if used:
             n = np.linalg.norm(acc)
@@ -5084,6 +5150,11 @@ class AllMynd:
             self.awareness.status(),
             self._fm_status(),
             self.plan_layer.describe(),
+            self.map_focus.status(),
+            self.fluency.status(),
+            self.self_report.status(),
+            self.learned_speech.status(),
+            self.dialogue.status(),
             self.ambiguity_detector.status(),
             self.entanglement_memory.status(),
             "=" * 50,
@@ -5188,6 +5259,8 @@ class AllMynd:
             except OSError:
                 pass
             self._save_quantum_sidecar(path)  # fix_quantum_persist
+            self._save_focus_sidecar(path)  # fix_map_focus
+            self._save_fluency_sidecar(path)  # fix_fluency
             if not quiet:
                 print(f"\nMind saved successfully to {path}")
         except Exception as e:
@@ -5196,6 +5269,50 @@ class AllMynd:
     # ── fix_quantum_persist: the body continues across sessions ────────
     def _quantum_sidecar_path(self, path):
         return str(path) + ".quantum.npz"
+
+    def _fluency_sidecar_path(self, path):  # fix_fluency
+        return str(path) + ".fluency.json"
+
+    def _save_fluency_sidecar(self, path):  # fix_fluency
+        try:
+            side = self._fluency_sidecar_path(path)
+            tmp = side + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(self.fluency.to_json())
+            os.replace(tmp, side)
+        except Exception as e:
+            print(f"[Warning: fluency side file not saved - {e}]")
+
+    def _load_fluency_sidecar(self, path):  # fix_fluency
+        try:
+            side = self._fluency_sidecar_path(path)
+            if os.path.exists(side):
+                with open(side, encoding="utf-8") as f:
+                    self.fluency.from_json(f.read())
+        except Exception:
+            pass
+
+    def _focus_sidecar_path(self, path):  # fix_map_focus
+        return str(path) + ".focus.json"
+
+    def _save_focus_sidecar(self, path):  # fix_map_focus
+        try:
+            side = self._focus_sidecar_path(path)
+            tmp = side + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(self.map_focus.to_json())
+            os.replace(tmp, side)
+        except Exception as e:
+            print(f"[Warning: focus side file not saved - {e}]")
+
+    def _load_focus_sidecar(self, path):  # fix_map_focus
+        try:
+            side = self._focus_sidecar_path(path)
+            if os.path.exists(side):
+                with open(side, encoding="utf-8") as f:
+                    self.map_focus.from_json(f.read())
+        except Exception:
+            pass
 
     def _save_quantum_sidecar(self, path):
         try:
@@ -5394,6 +5511,8 @@ class AllMynd:
                 self.word_vectors_ternary[w] = word_vector_ternary(w)
 
         self._load_quantum_sidecar(path)  # fix_quantum_persist
+        self._load_focus_sidecar(path)  # fix_map_focus
+        self._load_fluency_sidecar(path)  # fix_fluency
         print(f"\nMind loaded from {path}")
 
     # ─── Autonomous Breath ──────────────────────────────────────────
@@ -5452,6 +5571,77 @@ class AllMynd:
 
     def describe_sound(self):
         return self.sound_word_bridge.describe(self.word_vectors)
+
+    def why(self):  # fix_why
+        """Approximate breakdown of what pulled each content word of the last reply. Read-only."""
+        reply = (getattr(getattr(self, "dialogue", None), "prev_reply", "") or "").strip()
+        if not reply:
+            return "Nothing to explain yet. Say something first."
+        f = np.array(self._last_final_field, dtype=np.float64)
+        fnorm = float(np.linalg.norm(f))
+        if fnorm < 1e-9:
+            return "No field to explain yet. Say something first."
+        f = f / fnorm
+        h = self.moral_compass.current_heading
+        ht = np.zeros(DIM, dtype=np.int8)
+        ht[h > 0.09] = 1
+        ht[h < -0.09] = -1
+        d = np.array(self.calculus.derivative, dtype=np.float64)
+        dn = float(np.linalg.norm(d))
+        d = d / dn if dn > 1e-9 else None
+        import inspect as _inspect
+        try:
+            _patched = "DESIRE_PULL" in _inspect.getsource(type(self)._generate_base)
+        except Exception:
+            _patched = False
+        dp = getattr(self, "DESIRE_PULL", 0.04 if _patched else 0.12)
+
+        def parts(w):
+            v = self.word_vectors.get(w)
+            t = self.word_vectors_ternary.get(w)
+            if v is None or t is None:
+                return None
+            v = np.asarray(v, dtype=np.float64)
+            n = float(np.linalg.norm(v))
+            if n < 1e-8:
+                return None
+            u = v / n
+            st = float(self.word_strength.get(w, 1.0))
+            fld = (0.6 * float(f @ u) + (0.3 * float(d @ u) if d is not None else 0.0)) * st
+            return {"field": fld,
+                    "desire": float(np.dot(self.desire.vector, t)) * dp,
+                    "heading": float(ternary_dot(ht, t)) * 0.2,
+                    "strength": st}
+
+        allp = [p for p in (parts(w) for w in list(self.word_vectors)) if p]
+        if not allp:
+            return "No word data to explain with."
+        avg_all = {k: float(np.mean([p[k] for p in allp])) for k in ("field", "desire", "heading")}
+        seen, rows = set(), []
+        import re as _re
+        for w in _re.findall(r"[a-z']+", reply.lower()):
+            if w in seen:
+                continue
+            seen.add(w)
+            p = parts(w)
+            if p:
+                rows.append((w, p))
+        if not rows:
+            return "The last reply had no content words I can break down."
+        out = ['Why the last reply: "%s"' % reply.replace("\n", " / "),
+               "(approximate: uses the state right after replying; some small words may show too)"]
+        for w, p in rows:
+            out.append("  %-10s field %+.2f  desire %+.2f  heading %+.2f  strength x%.1f" %
+                       (w[:10], p["field"], p["desire"], p["heading"], p["strength"]))
+        avg = {k: float(np.mean([p[k] for _, p in rows])) for k in ("field", "desire", "heading")}
+        out.append("Average for these words: field %+.2f | desire %+.2f | heading %+.2f" %
+                   (avg["field"], avg["desire"], avg["heading"]))
+        out.append("Average for all words:   field %+.2f | desire %+.2f | heading %+.2f" %
+                   (avg_all["field"], avg_all["desire"], avg_all["heading"]))
+        tot = sum(abs(avg[k]) for k in avg) or 1.0
+        out.append("Share of the score: field %.0f%%, desire %.0f%%, heading %.0f%%" %
+                   tuple(100 * abs(avg[k]) / tot for k in ("field", "desire", "heading")))
+        return "\n".join(out)
 
     def clean_vocabulary(self):
         bad_words = [w for w in list(self.word_vectors.keys()) if not self.is_valid_vocabulary_word(w)]

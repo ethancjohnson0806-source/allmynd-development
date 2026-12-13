@@ -2593,8 +2593,6 @@ class IntegratedLearningSystem:
             'response': response,
             'timestamp': time.time()
         })
-        response_words = [strip_punct(w) for w in response.lower().split() if strip_punct(w)]
-        self.learn(0.5, response_words, thought)
         return response
 
     def adapt_weights(self, evaluated=None):  # fix_adapt_weights
@@ -4514,10 +4512,6 @@ class AllMynd:
             )
             if compass_warning:
                 self._last_compass_warning = compass_warning
-
-        else:
-            if response_words:
-                self.learning_system.learn(0.4, response_words, "I am thinking")
 
         # Post-hoc stance: name the move after it happens.
         if response == "...":

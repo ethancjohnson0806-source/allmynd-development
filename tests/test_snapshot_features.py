@@ -165,5 +165,20 @@ class SnapshotFeatureTests(unittest.TestCase):
         self.assertIn("approximate score breakdown", output.getvalue())
 
 
+    def test_autonomous_thought_is_learned_once(self):
+        mind = AllMynd()
+        # Keep this generated turn away from the periodic 5th/7th-turn branches.
+        mind.turn_count = 1
+        with patch.object(
+            mind.learning_system,
+            "learn",
+            wraps=mind.learning_system.learn,
+        ) as learn:
+            response = mind.learning_system._generate_internal_thought()
+        self.assertIsInstance(response, str)
+        self.assertTrue(response.strip())
+        self.assertEqual(learn.call_count, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

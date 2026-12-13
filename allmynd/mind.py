@@ -4513,10 +4513,6 @@ class AllMynd:
             if compass_warning:
                 self._last_compass_warning = compass_warning
 
-        else:
-            if response_words:
-                self.learning_system.learn(0.4, response_words, "I am thinking")
-
         # Post-hoc stance: name the move after it happens.
         if response == "...":
             self._last_stance = "silence"

@@ -36,7 +36,34 @@ SLASH_COMMANDS = {
     "plan":   lambda m: print("  " + m.plan_layer.describe() + "   (/plan on | /plan off)"),
     "map":    lambda m: _do_map(m),
     "why":    lambda m: print(m.why()),  # fix_why
+    "trace":  lambda m: print(m.trace_revision() if getattr(m, "_trace_arg", "") == "revision" else m.trace_last()),
+    "intend": lambda m: _do_intend(m),
 }
+
+def _do_intend(mind):
+    """Show or commit an intention candidate; authority stays explicit."""
+    cmd = mind._intend_arg.strip() if getattr(mind, "_intend_arg", None) else ""
+    if cmd == "accept":
+        cand = getattr(mind, "_last_intention_candidate", None)
+        if not cand:
+            print("  no candidate to accept")
+            return
+        iid = mind.intentions.commit(**cand, turn=mind.turn_count)
+        print(f"  committed -> {iid}: {cand['purpose']}")
+        return
+    if cmd == "propose":
+        cand = mind.propose_intention_from_desire()
+        if not cand:
+            print("  no desire-backed candidate yet")
+            return
+        print(f"  candidate: {cand['purpose']} ({cand['why']}) -- /intend accept to commit")
+        return
+    active = mind.intentions.active()
+    if not active:
+        print("  no active intentions")
+        return
+    for it in active:
+        print(f"  [{it.id}] {it.purpose} (source={it.source}, created turn {it.created_turn})")
 
 def _do_log(mind):
     """Print the last 5 logged turns, human-readable. fix_mind_log.py."""
@@ -251,6 +278,16 @@ def handle_command(user_input, mind):
     if _raw.lower() == "map" or _raw.lower().startswith("map "):
         _do_map(mind, _raw[3:])
         return "HANDLED"
+    if _raw.lower() == "trace" or _raw.lower().startswith("trace "):
+        mind._trace_arg = _raw[5:].strip().lower()
+        print(mind.trace_revision() if mind._trace_arg == "revision" else mind.trace_last())
+        mind._trace_arg = None
+        return "HANDLED"
+    if _raw.lower() == "intend" or _raw.lower().startswith("intend "):
+        mind._intend_arg = _raw[6:].strip()
+        _do_intend(mind)
+        mind._intend_arg = None
+        return "HANDLED"
     cmd = user_input[1:].strip().lower()
     if not cmd:
         return None
@@ -286,6 +323,8 @@ def print_commands():
             "plan":   "sentence planning layer: /plan on|off",
             "map":    "3D snapshot of the field (opens a web page)",
             "why":    "approximate score breakdown for the previous reply",
+            "trace":  "continuity trace: experience -> readings -> evidence -> revision",
+            "intend": "intentions: /intend [propose|accept] (explicit commitment only)",
             "save":   "persist to disk",
             "quit":   "save and exit",
             "exit":   "save and exit",

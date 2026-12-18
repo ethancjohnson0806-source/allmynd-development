@@ -1,0 +1,196 @@
+"""Tests for the continuity ledger -- the witness/memory handoff condition."""
+import json
+import os
+import random
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+from allmynd.continuity import ExperienceLedger
+from allmynd.mind import AllMynd, AUTONOMY_INTERVAL
+from allmynd.intention import IntentionLedger
+
+
+class ContinuityTests(unittest.TestCase):
+    def setUp(self):
+        self.ledger = ExperienceLedger()
+        rng = np.random.default_rng(7)
+        self.v1 = rng.normal(size=128).astype(np.float32)
+        self.v2 = rng.normal(size=128).astype(np.float32)
+
+    def test_round_trip_preserves_full_provenance(self):
+        # 1. An experience arrives from the user.
+        eid = self.ledger.record("I feel like I'm circling.", self.v1,
+                                 source="user", turn=12)
+        # 2. The mind forms an uncertain first interpretation.
+        first = self.ledger.interpret(eid, "The user is frustrated.",
+                                      confidence=0.35, uncertainty=0.7)
+        # 3. Save and restart.
+        restored = ExperienceLedger()
+        restored.from_dict(json.loads(json.dumps(self.ledger.to_dict())))
+
+        # 4. Retrieve by meaningful cue.
+        hits = restored.recall_by_cue(self.v1, top_n=1)
+        self.assertEqual(hits[0][0].id, eid)
+        self.assertEqual(hits[0][0].source, "user")
+
+        # 5. New evidence challenges the first reading.
+        ev = restored.add_evidence(eid, "Actually I was thinking aloud.",
+                                   source="user")
+        # 6. Revise without erasing the original.
+        revised = restored.revise(first, "The user was thinking aloud.",
+                                  evidence_ids=[ev], confidence=0.8,
+                                  uncertainty=0.2)
+
+        trace = restored.trace(eid)
+        ids = {i["id"] for i in trace["interpretations"]}
+        self.assertEqual(ids, {first, revised})
+        old = next(i for i in trace["interpretations"] if i["id"] == first)
+        new = next(i for i in trace["interpretations"] if i["id"] == revised)
+        self.assertEqual(new["supersedes"], first)
+        self.assertEqual(new["based_on"], [ev])
+        self.assertEqual(trace["experience"]["text"], "I feel like I'm circling.")
+
+    def test_attribution_separates_external_and_generated(self):
+        self.ledger.record("hello", self.v1, source="user")
+        self.ledger.record("a thought about hello", self.v2,
+                           source="autonomous")
+        self.assertEqual(len(self.ledger.recall_by_cue(self.v1, source="user")), 1)
+        self.assertEqual(
+            len(self.ledger.recall_by_cue(self.v1, source="autonomous")), 1)
+
+    def test_unknown_source_rejected(self):
+        with self.assertRaises(ValueError):
+            self.ledger.record("x", self.v1, source="mystery")
+
+
+class IntentionTests(unittest.TestCase):
+    def test_commitment_round_trip_preserves_status_and_outcomes(self):
+        ledger = IntentionLedger()
+        iid = ledger.commit("stay with the question", why="avoid reflex answer",
+                            source="desire", turn=4,
+                            constraints=["be honest about uncertainty"],
+                            completion_criteria=["one clear reply"],
+                            review_after_turns=3)
+        ledger.note_progress(iid, "noticed urge to guess")
+        ledger.record_outcome(iid, "answered clearly", success=True, status="completed")
+        restored = IntentionLedger()
+        restored.from_dict(json.loads(json.dumps(ledger.to_dict())))
+        it = restored.intentions[iid]
+        self.assertEqual(it.status, "completed")
+        self.assertEqual(it.progress, ["noticed urge to guess"])
+        self.assertTrue(it.outcomes[0].success)
+        self.assertTrue(restored.review_due(10) == [])
+
+    def test_open_commitment_becomes_due_for_review(self):
+        ledger = IntentionLedger()
+        iid = ledger.commit("check source", turn=1, review_after_turns=2)
+        self.assertEqual([i.id for i in ledger.review_due(3)], [iid])
+        ledger.record_outcome(iid, "deferred", status="paused")
+        # paused stays open: it can still come up for review
+        self.assertEqual([i.id for i in ledger.review_due(10)], [iid])
+        # hold parks it: not open, not surfaced for review
+        iid2 = ledger.commit("park this", turn=1, review_after_turns=1)
+        ledger.record_outcome(iid2, "parked", status="hold")
+        self.assertEqual(ledger.review_due(10), [ledger.intentions[iid]])
+
+
+class LiveWiringTests(unittest.TestCase):
+    def test_experience_attribution_and_field_memory_survive_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                state_path = str(Path(directory) / "state.json")
+                mind = AllMynd()
+                mind.generate_response("hello, how are you?")
+                sources = {e.source for e in mind.continuity.experiences.values()}
+                self.assertIn("user", sources)
+                self.assertIn("self", sources)
+                expected = len(mind.field_memory.buffer)
+                self.assertGreater(expected, 0)
+                mind.save(state_path)
+
+                restored = AllMynd()
+                restored.load(state_path)
+                self.assertEqual(
+                    {e.source for e in restored.continuity.experiences.values()},
+                    sources,
+                )
+                self.assertEqual(len(restored.field_memory.buffer), expected)
+            finally:
+                os.chdir(previous)
+
+
+    def test_autonomous_breath_is_attributed_and_persisted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            original_random = random.random
+            try:
+                state_path = str(Path(directory) / "state.json")
+                mind = AllMynd()
+                mind.generate_response("hello")
+                before = sum(1 for e in mind.continuity.experiences.values()
+                             if e.source == "autonomous")
+                random.random = lambda: 0.0
+                mind.learning_system.silence_counter = AUTONOMY_INTERVAL
+                thought = mind.autonomous_breath()
+                self.assertIsNotNone(thought)
+                after = sum(1 for e in mind.continuity.experiences.values()
+                            if e.source == "autonomous")
+                self.assertEqual(after, before + 1)
+                mind.save(state_path)
+
+                restored = AllMynd()
+                restored.load(state_path)
+                self.assertTrue(any(
+                    e.source == "autonomous"
+                    for e in restored.continuity.experiences.values()))
+            finally:
+                random.random = original_random
+                os.chdir(previous)
+
+    def test_trace_pointers_survive_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                state_path = str(Path(directory) / "state.json")
+                mind = AllMynd()
+                mind.generate_response("I feel confused")
+                mind.generate_response("actually I meant I was curious, not upset")
+                self.assertIsNotNone(mind._last_revision_id)
+                mind.save(state_path)
+
+                restored = AllMynd()
+                restored.load(state_path)
+                self.assertIsNotNone(restored._last_witness_id)
+                self.assertEqual(restored._last_revision_id, mind._last_revision_id)
+                self.assertNotEqual(restored.trace_last(), "No witness trace yet.")
+                self.assertNotEqual(restored.trace_revision(), "No revision yet.")
+            finally:
+                os.chdir(previous)
+
+    def test_intentions_survive_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                state_path = str(Path(directory) / "state.json")
+                mind = AllMynd()
+                iid = mind.intentions.commit("stay clear", why="test", source="desire", turn=1,
+                                             completion_criteria=["done"], review_after_turns=2)
+                mind.save(state_path)
+                restored = AllMynd()
+                restored.load(state_path)
+                self.assertIn(iid, restored.intentions.intentions)
+                self.assertEqual(restored.intentions.intentions[iid].purpose, "stay clear")
+            finally:
+                os.chdir(previous)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -69,6 +69,9 @@ from semantic_engine.quantum import QuantumState
 from semantic_engine.phase_field import ComplexPhaseField
 from semantic_engine.ambiguity import SemanticErrorDetector
 from semantic_engine.entanglement_memory import EntanglementMemory
+from allmynd.continuity import ExperienceLedger
+from allmynd.witness import Witness
+from allmynd.intention import IntentionLedger
 
 from semantic_engine.embeddings import word_vector as _embed_word_vector
 from semantic_engine.embeddings import has_vector as _has_embedding
@@ -1559,6 +1562,37 @@ class FieldMemory:
         valence_sim = 1 - abs(mood_a.get('valence', 0) - mood_b.get('valence', 0))
         arousal_sim = 1 - abs(mood_a.get('arousal', 0.5) - mood_b.get('arousal', 0.5))
         return (valence_sim + arousal_sim) / 2
+
+    def to_dict(self):
+        return {
+            'buffer': [
+                {
+                    'field_state': m['field_state'].tolist(),
+                    'user_vector': m['user_vector'].tolist(),
+                    'mind_vector': m['mind_vector'].tolist(),
+                    'mood': m['mood'],
+                    'timestamp': m['timestamp'],
+                }
+                for m in self.buffer
+            ],
+            'decay_rate': self.decay_rate,
+        }
+
+    def from_dict(self, data):
+        for m in data.get('buffer', []):
+            fs = np.array(m['field_state'], dtype=np.float32)
+            uv = np.array(m['user_vector'], dtype=np.float32)
+            mv = np.array(m['mind_vector'], dtype=np.float32)
+            if fs.shape != (self.dim,) or uv.shape != (self.dim,) or mv.shape != (self.dim,):
+                continue
+            self.buffer.append({
+                'field_state': fs,
+                'user_vector': uv,
+                'mind_vector': mv,
+                'mood': m.get('mood', {'valence': 0.0, 'arousal': 0.5}),
+                'timestamp': m.get('timestamp', 0),
+            })
+        self.decay_rate = data.get('decay_rate', self.decay_rate)
 
     def status(self):
         lines = [f"Field Memory: {len(self.buffer)} states stored"]
@@ -3492,6 +3526,13 @@ class AllMynd:
 
         # ─── Memory ──────────────────────────────────────────────────
         self.field_memory = FieldMemory()
+        self.continuity = ExperienceLedger()
+        self.witness = Witness(self.continuity)
+        self._last_witness_id = None
+        self._last_revision_id = None
+        self._last_witness_evidence_id = None
+        self._last_intention_candidate = None
+        self._pending_witness = None
         self.nested_memory = NestedMemory()
         self.nested_memory.set_field_ref(self)
         self.memory_archive = MemoryArchive()
@@ -3511,6 +3552,7 @@ class AllMynd:
 
         # ─── Desire ──────────────────────────────────────────────────
         self.desire = DesireVector()
+        self.intentions = IntentionLedger()
 
         # ─── Autonomy ────────────────────────────────────────────────
         self.learning_system = IntegratedLearningSystem(self)
@@ -3965,6 +4007,21 @@ class AllMynd:
             self.last_user_input = user_input
             words = user_input.lower().split()
             user_words = [strip_punct(w) for w in words if strip_punct(w)]
+            # Witness: treat this message as possible evidence about the previous
+            # witnessed experience. Corrections create a superseding revision; the
+            # original experience and earlier reading are preserved.
+            try:
+                prev_w = getattr(self, "_last_witness_id", None)
+                if prev_w:
+                    result = self.witness.note_user_turn(prev_w, user_input, source="user")
+                    self._last_witness_evidence_id = result.get("evidence_id")
+                    if result.get("revised_id"):
+                        self._last_revision_id = result["revised_id"]
+                        self._last_witness_id = result["revised_id"]
+                else:
+                    self._last_witness_evidence_id = None
+            except Exception:
+                self._last_witness_evidence_id = None
             self.map_focus.learn_reaction(self, user_words)  # fix_map_focus
             self.fluency.hear(self, user_input)  # fix_fluency
             self.dialogue.before_reply(self, user_input)  # fix_dialogue
@@ -4500,6 +4557,20 @@ class AllMynd:
                 tags=['words_only']
             )
 
+            # Continuity: keep the two sides of the exchange separately
+            # attributed. The user's words are an experience; the mind's own
+            # reply is its own output, not new evidence from outside.
+            exp_id = self.continuity.record(
+                user_input, initial_field, source="user", turn=self.turn_count)
+            self.continuity.record(
+                response, final_field, source="self", turn=self.turn_count)
+            self._pending_witness = {
+                "experience_id": exp_id,
+                "presence": presence,
+                "valence": mood.get("valence", 0.0),
+                "arousal": mood.get("arousal", 0.5),
+            }
+
             compass_values = {}
             if np.linalg.norm(self.state) > 1e-8:
                 state_norm = self.state / np.linalg.norm(self.state)
@@ -4518,6 +4589,10 @@ class AllMynd:
         else:
             if response_words:
                 self.learning_system.learn(0.4, response_words, "I am thinking")
+            # Record autonomous breathing under its own source so generated
+            # thoughts can never be counted as user-originated experience.
+            self.continuity.record(
+                response, initial_field, source="autonomous", turn=self.turn_count)
 
         # Post-hoc stance: name the move after it happens.
         if response == "...":
@@ -4545,6 +4620,22 @@ class AllMynd:
 
         self.window.observe_stance(self._last_stance)
         self.window.observe_reply(response)  # fix_truthful_circling
+
+        # Witness: form an uncertain first reading once the stance is known.
+        pending = getattr(self, '_pending_witness', None)
+        if pending is not None:
+            try:
+                self._last_witness_id = self.witness.observe(
+                    pending["experience_id"],
+                    presence=pending["presence"],
+                    valence=pending["valence"],
+                    arousal=pending["arousal"],
+                    stance=self._last_stance,
+                    repeated_word=getattr(self.window, '_last_repeat', None),
+                )
+            except Exception:
+                self._last_witness_id = None
+            self._pending_witness = None
 
         # ─── Phase 8: Drift ────────────────────────────────────────
 
@@ -4864,6 +4955,67 @@ class AllMynd:
             complexity += 2
         base = random.randint(10, 16) + complexity * 2
         return min(base, 40)
+
+    def trace_last(self):
+        """Human-readable continuity trace for the last witnessed experience."""
+        iid = getattr(self, "_last_witness_id", None)
+        if not iid or iid not in self.continuity.interpretations:
+            return "No witness trace yet."
+        interp = self.continuity.interpretations[iid]
+        t = self.continuity.trace(interp.experience_id)
+        exp = t["experience"]
+        lines = [
+            f"Experience [{exp['id']}] ({exp['source']}, turn {exp['turn']}): {exp['text']}",
+            "Interpretations (oldest -> newest):",
+        ]
+        for it in t["interpretations"]:
+            marker = "*" if it["id"] == iid else "-"
+            sup = f" supersedes={it['supersedes']}" if it.get("supersedes") else ""
+            based = f" based_on={','.join(it.get('based_on', []))}" if it.get("based_on") else ""
+            lines.append(
+                f"  {marker} [{it['id']}] conf={it['confidence']:.2f} unc={it['uncertainty']:.2f}{sup}{based}"
+            )
+            lines.append(f"      {it['text']}")
+        if t["evidence"]:
+            lines.append("Evidence:")
+            for ev in t["evidence"]:
+                lines.append(f"  - [{ev['id']}] ({ev['source']}): {ev['text']}")
+        else:
+            lines.append("Evidence: none recorded.")
+        lines.append("(* = current reading; earlier readings preserved)")
+        return "\n".join(lines)
+
+    def trace_revision(self):
+        """Trace the most recent superseding revision, if any."""
+        iid = getattr(self, "_last_revision_id", None)
+        if not iid or iid not in self.continuity.interpretations:
+            return "No revision yet."
+        interp = self.continuity.interpretations[iid]
+        t = self.continuity.trace(interp.experience_id)
+        lines = [f"Revised experience [{interp.experience_id}]:", f"  {t['experience']['text']}"]
+        for it in t["interpretations"]:
+            sup = f" (supersedes {it['supersedes']})" if it.get("supersedes") else ""
+            lines.append(f"  [{it['id']}]{sup}: {it['text']}")
+        for ev in t["evidence"]:
+            lines.append(f"  evidence [{ev['id']}] ({ev['source']}): {ev['text']}")
+        return "\n".join(lines)
+
+    def propose_intention_from_desire(self):
+        """Propose (do not commit) an intention candidate from current desire."""
+        source = getattr(self.desire, "source_name", "none")
+        norm = float(np.linalg.norm(self.desire.vector))
+        if not source or source == "none" or norm < 0.15:
+            return None
+        candidate = {
+            "purpose": f"explore {source}",
+            "why": f"desire pull toward '{source}' (strength {norm:.2f})",
+            "source": "desire",
+            "constraints": ["do not fake certainty", "keep user/source attribution clear"],
+            "completion_criteria": ["one concrete step taken and recorded"],
+            "review_after_turns": 10,
+        }
+        self._last_intention_candidate = candidate
+        return candidate
 
     # ─── Gradient ────────────────────────────────────────────────────
 
@@ -5192,6 +5344,16 @@ class AllMynd:
                 "mood": {"valence": 0.0, "arousal": 0.5},
                 "associative_memory": self.associative_memory.to_dict(),
                 "entanglement_memory": self.entanglement_memory.to_dict(),
+                "field_memory": self.field_memory.to_dict(),
+                "continuity": self.continuity.to_dict(),
+                "witness_state": self.witness.to_dict(),
+                "continuity_pointers": {
+                    "last_witness_id": getattr(self, "_last_witness_id", None),
+                    "last_revision_id": getattr(self, "_last_revision_id", None),
+                    "last_witness_evidence_id": getattr(self, "_last_witness_evidence_id", None),
+                    "last_intention_candidate": getattr(self, "_last_intention_candidate", None),
+                },
+                "intentions": self.intentions.to_dict(),
                 "speaker_regions": {
                     "user_centroid": self.speaker_regions.user_centroid.tolist(),
                     "self_centroid": self.speaker_regions.self_centroid.tolist(),
@@ -5417,6 +5579,21 @@ class AllMynd:
             self.associative_memory.from_dict(data["associative_memory"])
         if "entanglement_memory" in data:
             self.entanglement_memory.from_dict(data["entanglement_memory"])
+        if "field_memory" in data:
+            self.field_memory.from_dict(data["field_memory"])
+        if "continuity" in data:
+            self.continuity.from_dict(data["continuity"])
+        if "witness_state" in data:
+            self.witness.from_dict(data["witness_state"])
+            self._last_witness_id = self.witness.last_interpretation_id
+        if "continuity_pointers" in data:
+            cp = data["continuity_pointers"]
+            self._last_witness_id = cp.get("last_witness_id", self._last_witness_id)
+            self._last_revision_id = cp.get("last_revision_id")
+            self._last_witness_evidence_id = cp.get("last_witness_evidence_id")
+            self._last_intention_candidate = cp.get("last_intention_candidate")
+        if "intentions" in data:
+            self.intentions.from_dict(data["intentions"])
         if "speaker_regions" in data:
             sr = data["speaker_regions"]
             self.speaker_regions.user_centroid = np.array(sr.get("user_centroid", [0.0]*DIM), dtype=np.float32)
@@ -5518,6 +5695,9 @@ class AllMynd:
     # ─── Autonomous Breath ──────────────────────────────────────────
 
     def autonomous_breath(self):
+        # IntegratedLearningSystem.field is this AllMynd, so the autonomous
+        # branch of generate_response already records the breath with correct
+        # source attribution. Do not record it a second time here.
         return self.learning_system.autonomous_breath()
 
     # ─── Hearing / Speaking (explicit only - never passive) ──────────

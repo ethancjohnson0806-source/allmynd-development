@@ -6,6 +6,7 @@ The living mind. Load, talk, save, quit.
 """
 
 import os
+import shutil
 import sys
 import time
 
@@ -21,6 +22,7 @@ AUTOSAVE_SECONDS = float(os.environ.get("ALLMYND_AUTOSAVE_SECONDS", "180"))
 SLASH_COMMANDS = {
     "status": lambda m: print(m.status()),
     "save":   lambda m: m.save(SAVE_PATH),
+    "backup": lambda m: _do_backup(m),
     "quit":   lambda m: _do_quit(m),
     "exit":   lambda m: _do_quit(m),
     "breath": lambda m: print(m.autonomous_breath() or "...silence..."),
@@ -40,9 +42,22 @@ SLASH_COMMANDS = {
     "intend": lambda m: _do_intend(m),
 }
 
+def _fmt_intention(it):
+    action = getattr(it, "action_state", "not_started")
+    note = f" note={it.action_note}" if getattr(it, "action_note", "") else ""
+    warn = " [DO NOT REPEAT EXTERNAL ACTION]" if action in ("started_unknown", "in_progress") else ""
+    return (f"  [{it.id}] {it.purpose} (status={it.status}, action={action}, "
+            f"source={it.source}, turn {it.created_turn}){warn}{note}")
+
+
 def _do_intend(mind):
-    """Show or commit an intention candidate; authority stays explicit."""
-    cmd = mind._intend_arg.strip() if getattr(mind, "_intend_arg", None) else ""
+    """Show or manage intentions; authority stays explicit."""
+    raw = mind._intend_arg.strip() if getattr(mind, "_intend_arg", None) else ""
+    parts = raw.split()
+    cmd = parts[0].lower() if parts else ""
+    arg = parts[1] if len(parts) > 1 else ""
+    rest = " ".join(parts[2:]).strip() if len(parts) > 2 else ""
+
     if cmd == "accept":
         cand = getattr(mind, "_last_intention_candidate", None)
         if not cand:
@@ -58,15 +73,68 @@ def _do_intend(mind):
             return
         print(f"  candidate: {cand['purpose']} ({cand['why']}) -- /intend accept to commit")
         return
+    if cmd in ("all", "list"):
+        items = [mind.intentions.intentions[i] for i in mind.intentions.order
+                 if i in mind.intentions.intentions]
+        if not items:
+            print("  no intentions")
+            return
+        for it in items:
+            print(_fmt_intention(it))
+        return
+    if cmd == "action":
+        if not arg or not rest:
+            print("  usage: /intend action <id> <state> [note]")
+            print("  states: not_started started_unknown in_progress completed failed cancelled waiting")
+            return
+        state = rest.split()[0].lower()
+        note = " ".join(rest.split()[1:]).strip()
+        try:
+            it = mind.intentions.mark_action_state(arg, state, note)
+            print(_fmt_intention(it))
+        except Exception as e:
+            print(f"  {e}")
+        return
+    if cmd in ("done", "complete", "abandon", "decline", "pause", "hold", "resume"):
+        if not arg:
+            print(f"  usage: /intend {cmd} <id> [note]")
+            return
+        status_map = {
+            "done": "completed", "complete": "completed",
+            "abandon": "abandoned", "decline": "declined",
+            "pause": "paused", "hold": "hold", "resume": "active",
+        }
+        note = rest or cmd
+        try:
+            if cmd == "resume":
+                it = mind.intentions._get(arg)
+                it.status = "active"
+                if note and note != "resume":
+                    it.progress.append(str(note))
+                print(_fmt_intention(it))
+            else:
+                mind.intentions.record_outcome(arg, note, status=status_map[cmd])
+                print(_fmt_intention(mind.intentions._get(arg)))
+        except Exception as e:
+            print(f"  {e}")
+        return
+
+    if cmd:
+        print("  usage: /intend [propose|accept|all|action <id> <state> [note]|done|abandon|decline|pause|hold|resume <id> [note]]")
+        return
+
     active = mind.intentions.active()
-    if not active:
+    due = mind.intentions.review_due(getattr(mind, "turn_count", 0))
+    if not active and not due:
         print("  no active intentions")
         return
+    shown = set()
     for it in active:
-        action = getattr(it, "action_state", "not_started")
-        note = f" note={it.action_note}" if getattr(it, "action_note", "") else ""
-        warn = " [DO NOT REPEAT EXTERNAL ACTION]" if action in ("started_unknown", "in_progress") else ""
-        print(f"  [{it.id}] {it.purpose} (status={it.status}, action={action}, source={it.source}, created turn {it.created_turn}){warn}{note}")
+        print(_fmt_intention(it))
+        shown.add(it.id)
+    for it in due:
+        if it.id not in shown:
+            print(_fmt_intention(it) + " [REVIEW DUE]")
 
 def _do_log(mind):
     """Print the last 5 logged turns, human-readable. fix_mind_log.py."""
@@ -91,6 +159,26 @@ def _do_log(mind):
               f"coherence={e.get('coherence')}")
         print(f"    you:  {e.get('user')}")
         print(f"    mind: {e.get('output')}")
+
+def _do_backup(mind=None):
+    """Copy mind save/log files to ~/mind_backups with a timestamp."""
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    dest = os.path.expanduser(f"~/mind_backups/manual_{ts}")
+    os.makedirs(dest, exist_ok=True)
+    base = SAVE_PATH
+    copied = []
+    for name in [base, base + ".prev", base + ".quantum.npz",
+                 base + ".focus.json", base + ".fluency.json", "mind_log.jsonl"]:
+        if os.path.exists(name):
+            shutil.copy2(name, os.path.join(dest, os.path.basename(name)))
+            copied.append(name)
+    if copied:
+        print(f"  backup -> {dest}")
+        for n in copied:
+            print(f"    {n}")
+    else:
+        print("  nothing to back up")
+
 
 def _do_quit(mind):
     """Graceful shutdown: final message, save, signal exit."""
@@ -341,8 +429,9 @@ def print_commands():
             "map":    "3D snapshot of the field (opens a web page)",
             "why":    "approximate score breakdown for the previous reply",
             "trace":  "continuity trace: experience -> readings -> evidence -> revision",
-            "intend": "intentions: /intend [propose|accept] (explicit commitment only)",
+            "intend": "intentions: propose/accept/all/action/done/hold/pause/resume",
             "save":   "persist to disk",
+            "backup": "copy save/log files to ~/mind_backups (timestamped)",
             "quit":   "save and exit",
             "exit":   "save and exit",
             "breath": "force an autonomous breath",
@@ -376,6 +465,20 @@ def main():
     else:
         print("  This is the first time.")
         print("  I will be someone worth remembering.")
+
+    # Safety: never silently resume ambiguous external actions.
+    try:
+        unsafe = [it for it in mind.intentions.intentions.values()
+                  if it.is_open() and getattr(it, "action_state", "not_started") in ("started_unknown", "in_progress")]
+        due = mind.intentions.review_due(getattr(mind, "turn_count", 0))
+        if unsafe:
+            print(f"  ! {len(unsafe)} intention(s) have ambiguous action state. Use /intend all")
+            for it in unsafe[:3]:
+                print("    " + _fmt_intention(it).strip())
+        elif due:
+            print(f"  {len(due)} intention(s) due for review. Use /intend")
+    except Exception:
+        pass
 
     print()
     print_commands()

@@ -271,6 +271,20 @@ def handle_command(user_input, mind):
     if _raw.lower() == "teach" or _raw.lower().startswith("teach "):
         _do_teach(_raw[5:].strip(), mind)
         return "HANDLED"
+    if _raw.lower() == "import" or _raw.lower().startswith("import "):
+        text = _raw[6:].strip()
+        if not text:
+            print("  usage: /import <text>  (records as imported external text)")
+            return "HANDLED"
+        mind._next_input_tags = ["imported", "external"]
+        response = mind.generate_response(text)
+        novel = getattr(mind, "_last_novelty", 0.0) >= 0.5
+        if novel:
+            print(f"\033[95mMind: {response}\033[0m")
+        else:
+            print(f"Mind: {response}")
+        print()
+        return "HANDLED"
     if _raw.lower() in ("plan on", "plan off"):
         mind.plan_layer.enabled = _raw.lower().endswith("on")
         print("  " + mind.plan_layer.describe())
@@ -337,6 +351,7 @@ def print_commands():
             "sing":   "voice the current field",
         }.get(cmd, "")
         print(f"    /{cmd:<8} — {desc}")
+    print("    /import  <text>                        -- record imported external text as tagged input")
     print("    /mesh    [enable [phrase]|status|quiet|loud] -- the mesh (skin)")
     print("    /pool    [list|consult <v>|fork <v>] -- vessels from other minds")
     print()

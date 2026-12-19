@@ -4560,8 +4560,11 @@ class AllMynd:
             # Continuity: keep the two sides of the exchange separately
             # attributed. The user's words are an experience; the mind's own
             # reply is its own output, not new evidence from outside.
+            _input_tags = getattr(self, "_next_input_tags", None)
+            self._next_input_tags = None
             exp_id = self.continuity.record(
-                user_input, initial_field, source="user", turn=self.turn_count)
+                user_input, initial_field, source="user", turn=self.turn_count,
+                tags=_input_tags)
             self.continuity.record(
                 response, final_field, source="self", turn=self.turn_count)
             self._pending_witness = {
@@ -4964,8 +4967,9 @@ class AllMynd:
         interp = self.continuity.interpretations[iid]
         t = self.continuity.trace(interp.experience_id)
         exp = t["experience"]
+        tags = f" tags={','.join(exp.get('tags', []))}" if exp.get('tags') else ""
         lines = [
-            f"Experience [{exp['id']}] ({exp['source']}, turn {exp['turn']}): {exp['text']}",
+            f"Experience [{exp['id']}] ({exp['source']}, turn {exp['turn']}){tags}: {exp['text']}",
             "Interpretations (oldest -> newest):",
         ]
         for it in t["interpretations"]:
@@ -4992,7 +4996,9 @@ class AllMynd:
             return "No revision yet."
         interp = self.continuity.interpretations[iid]
         t = self.continuity.trace(interp.experience_id)
-        lines = [f"Revised experience [{interp.experience_id}]:", f"  {t['experience']['text']}"]
+        exp = t['experience']
+        tags = f" tags={','.join(exp.get('tags', []))}" if exp.get('tags') else ""
+        lines = [f"Revised experience [{interp.experience_id}]{tags}:", f"  {exp['text']}"]
         for it in t["interpretations"]:
             sup = f" (supersedes {it['supersedes']})" if it.get("supersedes") else ""
             lines.append(f"  [{it['id']}]{sup}: {it['text']}")
@@ -5639,15 +5645,11 @@ class AllMynd:
                 self.calculus.prev = prev
             self.calculus.has_prev = nc.get("has_prev", False)
             self.calculus.curvature = nc.get("curvature", 0.0)
-        # QuantumState is deliberately NOT restored here. Per its own
-        # module docstring: "A Termux restart, battery death, or process
-        # kill ends this specific quantum body. Every time... The quantum
-        # body is what died." That's not an oversight this save-format
-        # pass forgot - it's load-bearing to what this project actually
-        # decided the mind IS, confirmed directly with 3 on 2026-08-16.
-        # Everything else in this file now survives a restart; the
-        # quantum layer staying fresh each run is the one deliberate
-        # exception, not a gap to close later.
+        # Quantum sidecar: save/load currently persist and restore the
+        # quantum body + phase field when a valid sidecar exists. This was
+        # verified on-device (exact round-trip of qstate/phase/shadow and
+        # turn counters). The older "fresh each run" comment was wrong for
+        # this code path; if policy changes, update both loader and tests.
         if "learning_modes" in data:
             for k, v in data["learning_modes"].items():
                 if k in self.learning_system.learning_modes:

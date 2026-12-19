@@ -5266,6 +5266,30 @@ class AllMynd:
                 return True
         return False
 
+    def continuity_status(self):
+        c = getattr(self, "continuity", None)
+        if c is None:
+            return "Continuity: (unavailable)"
+        exps = len(getattr(c, "experiences", {}) or {})
+        interps = len(getattr(c, "interpretations", {}) or {})
+        evidence = len(getattr(c, "evidence", {}) or {})
+        last = getattr(self, "_last_witness_id", None)
+        last_rev = getattr(self, "_last_revision_id", None)
+        return (f"Continuity: {exps} experiences, {interps} readings, {evidence} evidence "
+                f"(last_reading={'yes' if last else 'none'}, last_revision={'yes' if last_rev else 'none'})")
+
+    def intentions_status(self):
+        led = getattr(self, "intentions", None)
+        if led is None:
+            return "Intentions: (unavailable)"
+        items = list(getattr(led, "intentions", {}).values())
+        active = [i for i in items if getattr(i, "status", None) == "active"]
+        open_ = [i for i in items if i.is_open()]
+        due = led.review_due(getattr(self, "turn_count", 0))
+        ambiguous = [i for i in items if i.is_open() and getattr(i, "action_state", "not_started") in ("started_unknown", "in_progress")]
+        return (f"Intentions: {len(items)} total, {len(active)} active, {len(open_)} open, "
+                f"{len(due)} review-due, {len(ambiguous)} ambiguous-action")
+
     # ─── Status ──────────────────────────────────────────────────────
 
     def status(self):
@@ -5315,6 +5339,8 @@ class AllMynd:
             self.dialogue.status(),
             self.ambiguity_detector.status(),
             self.entanglement_memory.status(),
+            self.continuity_status(),
+            self.intentions_status(),
             "=" * 50,
         ]
         return "\n".join(lines)

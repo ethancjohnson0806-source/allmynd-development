@@ -72,6 +72,7 @@ from semantic_engine.entanglement_memory import EntanglementMemory
 from allmynd.continuity import ExperienceLedger
 from allmynd.witness import Witness
 from allmynd.intention import IntentionLedger
+from allmynd.development_trace import DevelopmentTrace
 
 from semantic_engine.embeddings import word_vector as _embed_word_vector
 from semantic_engine.embeddings import has_vector as _has_embedding
@@ -3528,6 +3529,7 @@ class AllMynd:
         self.field_memory = FieldMemory()
         self.continuity = ExperienceLedger()
         self.witness = Witness(self.continuity)
+        self.development_trace = DevelopmentTrace()
         self._last_witness_id = None
         self._last_revision_id = None
         self._last_witness_evidence_id = None
@@ -3990,6 +3992,11 @@ class AllMynd:
 
     def generate_response(self, user_input, autonomous=False):
         self.turn_count += 1
+        _dev_before = DevelopmentTrace.snapshot(self)
+        _dev_experiences = []
+        _dev_witness_id = None
+        _dev_evidence_id = None
+        _dev_revision_id = None
         self._last_candidate_scores = None  # fix_log_window: no stale scores
         self._turn_t0 = time.time()  # fix_self_awareness
         self._fm_last = None  # fix_noise_meter
@@ -4015,9 +4022,11 @@ class AllMynd:
                 if prev_w:
                     result = self.witness.note_user_turn(prev_w, user_input, source="user")
                     self._last_witness_evidence_id = result.get("evidence_id")
+                    _dev_evidence_id = self._last_witness_evidence_id
                     if result.get("revised_id"):
                         self._last_revision_id = result["revised_id"]
                         self._last_witness_id = result["revised_id"]
+                        _dev_revision_id = self._last_revision_id
                 else:
                     self._last_witness_evidence_id = None
             except Exception:
@@ -4565,8 +4574,10 @@ class AllMynd:
             exp_id = self.continuity.record(
                 user_input, initial_field, source="user", turn=self.turn_count,
                 tags=_input_tags)
-            self.continuity.record(
+            _dev_experiences.append(exp_id)
+            self_id = self.continuity.record(
                 response, final_field, source="self", turn=self.turn_count)
+            _dev_experiences.append(self_id)
             self._pending_witness = {
                 "experience_id": exp_id,
                 "presence": presence,
@@ -4594,8 +4605,9 @@ class AllMynd:
                 self.learning_system.learn(0.4, response_words, "I am thinking")
             # Record autonomous breathing under its own source so generated
             # thoughts can never be counted as user-originated experience.
-            self.continuity.record(
+            auto_id = self.continuity.record(
                 response, initial_field, source="autonomous", turn=self.turn_count)
+            _dev_experiences.append(auto_id)
 
         # Post-hoc stance: name the move after it happens.
         if response == "...":
@@ -4638,6 +4650,7 @@ class AllMynd:
                 )
             except Exception:
                 self._last_witness_id = None
+            _dev_witness_id = self._last_witness_id
             self._pending_witness = None
 
         # ─── Phase 8: Drift ────────────────────────────────────────
@@ -4654,6 +4667,17 @@ class AllMynd:
             self.last_user_input = user_input
 
         self._log_turn(user_input, response)
+        try:
+            self.development_trace.record(
+                self, _dev_before,
+                source="autonomous" if autonomous else "user",
+                experience_ids=_dev_experiences,
+                witness_id=_dev_witness_id,
+                evidence_id=_dev_evidence_id,
+                revision_id=_dev_revision_id,
+                stance=getattr(self, "_last_stance", None))
+        except Exception:
+            pass
         return response
 
     # ─── Generate Base (core word generation) ──────────────────────
@@ -4989,6 +5013,13 @@ class AllMynd:
         lines.append("(* = current reading; earlier readings preserved)")
         return "\n".join(lines)
 
+    def trace_development(self):
+        """Human-readable note of observable effects from the latest turn."""
+        dt = getattr(self, "development_trace", None)
+        if dt is None:
+            return "No development trace yet."
+        return dt.format_last()
+
     def trace_revision(self):
         """Trace the most recent superseding revision, if any."""
         iid = getattr(self, "_last_revision_id", None)
@@ -5275,8 +5306,10 @@ class AllMynd:
         evidence = len(getattr(c, "evidence", {}) or {})
         last = getattr(self, "_last_witness_id", None)
         last_rev = getattr(self, "_last_revision_id", None)
+        dt = getattr(self, "development_trace", None)
         return (f"Continuity: {exps} experiences, {interps} readings, {evidence} evidence "
-                f"(last_reading={'yes' if last else 'none'}, last_revision={'yes' if last_rev else 'none'})")
+                f"(last_reading={'yes' if last else 'none'}, last_revision={'yes' if last_rev else 'none'}; "
+                f"development_events={len(getattr(dt, 'order', [])) if dt is not None else 0})")
 
     def intentions_status(self):
         led = getattr(self, "intentions", None)
@@ -5379,6 +5412,7 @@ class AllMynd:
                 "field_memory": self.field_memory.to_dict(),
                 "continuity": self.continuity.to_dict(),
                 "witness_state": self.witness.to_dict(),
+                "development_trace": self.development_trace.to_dict(),
                 "continuity_pointers": {
                     "last_witness_id": getattr(self, "_last_witness_id", None),
                     "last_revision_id": getattr(self, "_last_revision_id", None),
@@ -5618,6 +5652,8 @@ class AllMynd:
         if "witness_state" in data:
             self.witness.from_dict(data["witness_state"])
             self._last_witness_id = self.witness.last_interpretation_id
+        if "development_trace" in data:
+            self.development_trace.from_dict(data["development_trace"])
         if "continuity_pointers" in data:
             cp = data["continuity_pointers"]
             self._last_witness_id = cp.get("last_witness_id", self._last_witness_id)

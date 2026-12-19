@@ -189,6 +189,30 @@ class LiveWiringTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_development_trace_records_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                state_path = str(Path(directory) / "state.json")
+                mind = AllMynd()
+                before = len(mind.development_trace.order)
+                mind.generate_response("hello there")
+                self.assertGreater(len(mind.development_trace.order), before)
+                last = mind.development_trace.last()
+                self.assertIsNotNone(last)
+                self.assertEqual(last.source, "user")
+                self.assertNotEqual(mind.trace_development(), "No development trace yet.")
+                mind.save(state_path)
+
+                restored = AllMynd()
+                restored.load(state_path)
+                self.assertEqual(len(restored.development_trace.order),
+                                 len(mind.development_trace.order))
+                self.assertNotEqual(restored.trace_development(), "No development trace yet.")
+            finally:
+                os.chdir(previous)
+
     def test_intentions_survive_restart(self):
         with tempfile.TemporaryDirectory() as directory:
             previous = os.getcwd()

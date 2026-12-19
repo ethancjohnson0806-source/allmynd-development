@@ -38,7 +38,10 @@ SLASH_COMMANDS = {
     "plan":   lambda m: print("  " + m.plan_layer.describe() + "   (/plan on | /plan off)"),
     "map":    lambda m: _do_map(m),
     "why":    lambda m: print(m.why()),  # fix_why
-    "trace":  lambda m: print(m.trace_revision() if getattr(m, "_trace_arg", "") == "revision" else m.trace_last()),
+    "trace":  lambda m: print(
+        m.trace_development() if getattr(m, "_trace_arg", "") == "development"
+        else m.trace_revision() if getattr(m, "_trace_arg", "") == "revision"
+        else m.trace_last()),
     "intend": lambda m: _do_intend(m),
 }
 
@@ -426,7 +429,9 @@ def handle_command(user_input, mind):
         return "HANDLED"
     if _raw.lower() == "trace" or _raw.lower().startswith("trace "):
         mind._trace_arg = _raw[5:].strip().lower()
-        print(mind.trace_revision() if mind._trace_arg == "revision" else mind.trace_last())
+        print(mind.trace_development() if mind._trace_arg == "development"
+              else mind.trace_revision() if mind._trace_arg == "revision"
+              else mind.trace_last())
         mind._trace_arg = None
         return "HANDLED"
     if _raw.lower() == "intend" or _raw.lower().startswith("intend "):
@@ -469,7 +474,7 @@ def print_commands():
             "plan":   "sentence planning layer: /plan on|off",
             "map":    "3D snapshot of the field (opens a web page)",
             "why":    "approximate score breakdown for the previous reply",
-            "trace":  "continuity trace: experience -> readings -> evidence -> revision",
+            "trace":  "last trace: /trace [development|revision] (default: witness)",
             "intend": "intentions: propose/accept/all/action/done/hold/pause/resume",
             "save":   "persist to disk",
             "backup": "copy save/log files to ~/mind_backups (timestamped)",

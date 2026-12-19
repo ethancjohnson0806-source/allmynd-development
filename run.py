@@ -334,6 +334,44 @@ def _do_teach(arg, mind):
     print(msg)
     print("  /save to keep it.")
 
+def _do_sense(arg):
+    """Optional Common Sense consult (read-only, offline)."""
+    arg = (arg or "").strip()
+    if not arg or arg.lower() in ("help", "?"):
+        print("  usage: /sense <a> is <b> | <a> is not <b>")
+        print("  example: /sense dog is animal")
+        print("  Read-only: answers are evidence, not mind identity/goals.")
+        return
+    try:
+        from allmynd.common_sense import MemoryStore, Atom, Var, is_a, kind_of, consult
+    except Exception as e:
+        print(f"  common sense unavailable: {e}")
+        return
+    kb_path = os.environ.get("ALLMYND_COMMON_SENSE_KB", "common_sense.json")
+    store = MemoryStore(kb_path)
+    facts = store.load_all()
+    low = arg.lower()
+    # tiny explicit pattern: "X is not Y" / "X is Y"
+    neg = " is not " in low
+    sep = " is not " if neg else " is a " if " is a " else " is " if " is " else None
+    if not sep:
+        print("  I can only parse: '<a> is <b>' or '<a> is not <b>' (small offline check)")
+        return
+    left, right = arg.split(sep, 1)
+    left, right = left.strip(), right.strip()
+    if not left or not right:
+        print("  need both sides")
+        return
+    query = kind_of(left, right)
+    proof = consult(facts, query)
+    lines = []
+    lines.append(f"Common Sense ({os.path.basename(kb_path)}): {'YES' if proof.conclusion else 'UNKNOWN'}")
+    lines.append(f"  claim: {left} is-a {right}")
+    lines.append(f"  why: {proof.why}")
+    lines.append("  note: read-only evidence; not written into mind identity/memory.")
+    print("\n".join(lines))
+
+
 def _do_map(mind, arg=""):
     """fix_field_map_2: /map -- a 3D snapshot of the field as a web page."""
     outdir = os.path.join(os.getcwd(), "mind_maps")
@@ -375,6 +413,9 @@ def handle_command(user_input, mind):
         else:
             print(f"Mind: {response}")
         print()
+        return "HANDLED"
+    if _raw.lower() == "sense" or _raw.lower().startswith("sense "):
+        _do_sense(_raw[5:].strip())
         return "HANDLED"
     if _raw.lower() in ("plan on", "plan off"):
         mind.plan_layer.enabled = _raw.lower().endswith("on")
@@ -444,6 +485,7 @@ def print_commands():
         }.get(cmd, "")
         print(f"    /{cmd:<8} — {desc}")
     print("    /import  <text>                        -- record imported external text as tagged input")
+    print("    /sense   <a> is <b>                    -- read-only Common Sense check (offline)")
     print("    /mesh    [enable [phrase]|status|quiet|loud] -- the mesh (skin)")
     print("    /pool    [list|consult <v>|fork <v>] -- vessels from other minds")
     print()

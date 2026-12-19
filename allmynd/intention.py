@@ -16,6 +16,15 @@ from typing import Any, Dict, List, Optional
 
 
 STATUSES = ("active", "completed", "declined", "abandoned", "paused", "hold")
+ACTION_STATES = (
+    "not_started",
+    "started_unknown",
+    "in_progress",
+    "completed",
+    "failed",
+    "cancelled",
+    "waiting",
+)
 
 
 def _new_id(prefix: str) -> str:
@@ -45,11 +54,19 @@ class Intention:
     progress: List[str] = field(default_factory=list)
     outcomes: List[Outcome] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # Explicit action safety: restoring an active intention must not imply the
+    # external action can be repeated. Default is conservative.
+    action_state: str = "not_started"
+    action_note: str = ""
 
     def is_open(self) -> bool:
         # "hold" is intentionally not open: it stays parked and is not surfaced
         # for review until explicitly resumed.
         return self.status in ("active", "paused")
+
+    def can_resume_action(self) -> bool:
+        """True only when there is no ambiguous/started external action."""
+        return self.action_state == "not_started" and not self.outcomes
 
 
 class IntentionLedger:
@@ -59,7 +76,10 @@ class IntentionLedger:
 
     def commit(self, purpose: str, why: str = "", source: str = "desire",
                turn: int = 0, constraints=None, completion_criteria=None,
-               review_after_turns: Optional[int] = None, metadata=None) -> str:
+               review_after_turns: Optional[int] = None, metadata=None,
+               action_state: str = "not_started", action_note: str = "") -> str:
+        if action_state not in ACTION_STATES:
+            raise ValueError(f"unknown action_state {action_state!r}")
         iid = _new_id("intn")
         self.intentions[iid] = Intention(
             id=iid, purpose=str(purpose), why=str(why), source=str(source),
@@ -68,6 +88,8 @@ class IntentionLedger:
             completion_criteria=list(completion_criteria or []),
             review_after_turns=review_after_turns,
             metadata=dict(metadata or {}),
+            action_state=action_state,
+            action_note=str(action_note or ""),
         )
         self.order.append(iid)
         return iid
@@ -86,7 +108,21 @@ class IntentionLedger:
                           evidence_ids=list(evidence_ids or []))
         intention.outcomes.append(outcome)
         intention.status = status
+        if status == "completed":
+            intention.action_state = "completed"
+        elif status in ("abandoned", "declined"):
+            intention.action_state = "cancelled"
         return outcome
+
+    def mark_action_state(self, intention_id: str, state: str, note: str = ""):
+        if state not in ACTION_STATES:
+            raise ValueError(f"unknown action_state {state!r}")
+        intention = self._get(intention_id)
+        intention.action_state = state
+        if note:
+            intention.action_note = str(note)
+            intention.progress.append(f"[action:{state}] {note}")
+        return intention
 
     def review_due(self, current_turn: int) -> List[Intention]:
         due = []

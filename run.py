@@ -63,7 +63,10 @@ def _do_intend(mind):
         print("  no active intentions")
         return
     for it in active:
-        print(f"  [{it.id}] {it.purpose} (source={it.source}, created turn {it.created_turn})")
+        action = getattr(it, "action_state", "not_started")
+        note = f" note={it.action_note}" if getattr(it, "action_note", "") else ""
+        warn = " [DO NOT REPEAT EXTERNAL ACTION]" if action in ("started_unknown", "in_progress") else ""
+        print(f"  [{it.id}] {it.purpose} (status={it.status}, action={action}, source={it.source}, created turn {it.created_turn}){warn}{note}")
 
 def _do_log(mind):
     """Print the last 5 logged turns, human-readable. fix_mind_log.py."""

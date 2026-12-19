@@ -80,6 +80,7 @@ class IntentionTests(unittest.TestCase):
         restored.from_dict(json.loads(json.dumps(ledger.to_dict())))
         it = restored.intentions[iid]
         self.assertEqual(it.status, "completed")
+        self.assertEqual(it.action_state, "completed")
         self.assertEqual(it.progress, ["noticed urge to guess"])
         self.assertTrue(it.outcomes[0].success)
         self.assertTrue(restored.review_due(10) == [])
@@ -95,6 +96,20 @@ class IntentionTests(unittest.TestCase):
         iid2 = ledger.commit("park this", turn=1, review_after_turns=1)
         ledger.record_outcome(iid2, "parked", status="hold")
         self.assertEqual(ledger.review_due(10), [ledger.intentions[iid]])
+
+    def test_action_state_blocks_unsafe_resume_and_round_trips(self):
+        ledger = IntentionLedger()
+        iid = ledger.commit("send message", source="user", turn=1)
+        self.assertEqual(ledger.intentions[iid].action_state, "not_started")
+        self.assertTrue(ledger.intentions[iid].can_resume_action())
+        ledger.mark_action_state(iid, "started_unknown", "sent but no confirmation")
+        self.assertFalse(ledger.intentions[iid].can_resume_action())
+        restored = IntentionLedger()
+        restored.from_dict(json.loads(json.dumps(ledger.to_dict())))
+        it = restored.intentions[iid]
+        self.assertEqual(it.action_state, "started_unknown")
+        self.assertIn("sent but no confirmation", it.action_note)
+        self.assertFalse(it.can_resume_action())
 
 
 class LiveWiringTests(unittest.TestCase):

@@ -73,6 +73,7 @@ from allmynd.continuity import ExperienceLedger
 from allmynd.witness import Witness
 from allmynd.intention import IntentionLedger
 from allmynd.development_trace import DevelopmentTrace
+from allmynd.self_model import SelfModel
 
 from semantic_engine.embeddings import word_vector as _embed_word_vector
 from semantic_engine.embeddings import has_vector as _has_embedding
@@ -3545,6 +3546,7 @@ class AllMynd:
         self.reflector = Reflector()
 
         # ─── Identity ────────────────────────────────────────────────
+        self.self_model = SelfModel()
         self.speaker_regions = SpeakerRegions()
         self.presence_signal = PresenceSignal()
         self.dynamic_separation = DynamicSeparation()
@@ -5350,6 +5352,7 @@ class AllMynd:
             self.moral_compass.status(),
             self.calculus.status(),
             self.landmarks.status(),
+            self.self_model.status(getattr(self, "node_id", "")),
             self.anticipation_status(),
             self.sound_field.status(),
             self.efference_copy.status(),
@@ -5410,6 +5413,7 @@ class AllMynd:
                 "associative_memory": self.associative_memory.to_dict(),
                 "entanglement_memory": self.entanglement_memory.to_dict(),
                 "field_memory": self.field_memory.to_dict(),
+                "self_model": self.self_model.to_dict(),
                 "continuity": self.continuity.to_dict(),
                 "witness_state": self.witness.to_dict(),
                 "development_trace": self.development_trace.to_dict(),
@@ -5647,6 +5651,8 @@ class AllMynd:
             self.entanglement_memory.from_dict(data["entanglement_memory"])
         if "field_memory" in data:
             self.field_memory.from_dict(data["field_memory"])
+        if "self_model" in data:
+            self.self_model.from_dict(data["self_model"])
         if "continuity" in data:
             self.continuity.from_dict(data["continuity"])
         if "witness_state" in data:

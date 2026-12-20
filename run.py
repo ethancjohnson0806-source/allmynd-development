@@ -439,6 +439,17 @@ def handle_command(user_input, mind):
         _do_intend(mind)
         mind._intend_arg = None
         return "HANDLED"
+    if _raw.lower() == "name" or _raw.lower().startswith("name "):
+        arg = _raw[4:].strip()
+        if not arg:
+            print("  " + mind.self_model.status(getattr(mind, "node_id", "")))
+        else:
+            try:
+                name = mind.self_model.set_name(arg, turn=getattr(mind, "turn_count", 0))
+                print(f"  name set: {name}")
+            except Exception as e:
+                print(f"  {e}")
+        return "HANDLED"
     cmd = user_input[1:].strip().lower()
     if not cmd:
         return None
@@ -491,6 +502,7 @@ def print_commands():
         print(f"    /{cmd:<8} — {desc}")
     print("    /import  <text>                        -- record imported external text as tagged input")
     print("    /sense   <a> is <b>                    -- read-only Common Sense check (offline)")
+    print("    /name    [name]                        -- show/set descriptive self-name")
     print("    /mesh    [enable [phrase]|status|quiet|loud] -- the mesh (skin)")
     print("    /pool    [list|consult <v>|fork <v>] -- vessels from other minds")
     print()

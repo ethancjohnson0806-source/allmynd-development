@@ -41,9 +41,10 @@ class DevelopmentTrace:
     and unusual code paths (e.g. early returns) cannot break a turn.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, max_events: int = 500) -> None:
         self.events: Dict[str, DevelopmentEvent] = {}
         self.order: List[str] = []
+        self.max_events = max(1, int(max_events))
 
     @staticmethod
     def snapshot(mind) -> Dict[str, Any]:
@@ -104,7 +105,13 @@ class DevelopmentTrace:
         )
         self.events[eid] = ev
         self.order.append(eid)
+        self._trim()
         return ev
+
+    def _trim(self) -> None:
+        while len(self.order) > self.max_events:
+            old = self.order.pop(0)
+            self.events.pop(old, None)
 
     @staticmethod
     def _summarize(changes, witness_id, evidence_id, revision_id) -> str:

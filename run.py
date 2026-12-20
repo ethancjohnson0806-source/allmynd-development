@@ -67,6 +67,8 @@ def _do_intend(mind):
             print("  no candidate to accept")
             return
         iid = mind.intentions.commit(**cand, turn=mind.turn_count)
+        mind.record_intention_change(iid, "commit", "(none)", "(none)",
+                                     "active", "not_started", cand.get("purpose", ""))
         print(f"  committed -> {iid}: {cand['purpose']}")
         return
     if cmd == "propose":

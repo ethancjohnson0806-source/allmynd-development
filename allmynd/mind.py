@@ -5056,6 +5056,30 @@ class AllMynd:
         self._last_intention_candidate = candidate
         return candidate
 
+    def record_intention_change(self, intention_id, kind, before_status, before_action,
+                                after_status, after_action, note=""):
+        """Record an explicit intention-management action as an observable event."""
+        try:
+            dt = getattr(self, "development_trace", None)
+            if dt is None:
+                return None
+            changes = [{
+                "field": f"intention.{intention_id}.{kind}",
+                "before": {"status": before_status, "action_state": before_action},
+                "after": {"status": after_status, "action_state": after_action},
+            }]
+            if note:
+                changes.append({"field": "intention.note", "before": "", "after": str(note)[:200]})
+            return dt.record_manual(
+                turn=int(getattr(self, "turn_count", 0)),
+                source="user",
+                summary=f"intention {intention_id} {kind}: {before_status}/{before_action} -> {after_status}/{after_action}",
+                changes=changes,
+                stance=getattr(self, "_last_stance", None),
+            )
+        except Exception:
+            return None
+
     # ─── Gradient ────────────────────────────────────────────────────
 
     def _apply_gradient_step(self, learning_rate=0.02):

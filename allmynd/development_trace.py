@@ -113,6 +113,28 @@ class DevelopmentTrace:
             old = self.order.pop(0)
             self.events.pop(old, None)
 
+    def record_manual(self, *, turn: int, source: str, summary: str,
+                      changes=None, experience_ids=None, witness_id=None,
+                      evidence_id=None, revision_id=None, stance=None) -> DevelopmentEvent:
+        eid = _new_id()
+        ev = DevelopmentEvent(
+            id=eid,
+            turn=int(turn),
+            timestamp=time.time(),
+            source=str(source),
+            changes=list(changes or []),
+            experience_ids=list(experience_ids or []),
+            witness_id=witness_id,
+            evidence_id=evidence_id,
+            revision_id=revision_id,
+            stance=stance,
+            summary=str(summary),
+        )
+        self.events[eid] = ev
+        self.order.append(eid)
+        self._trim()
+        return ev
+
     @staticmethod
     def _summarize(changes, witness_id, evidence_id, revision_id) -> str:
         bits = []

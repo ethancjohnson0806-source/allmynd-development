@@ -93,7 +93,11 @@ def _do_intend(mind):
         state = rest.split()[0].lower()
         note = " ".join(rest.split()[1:]).strip()
         try:
+            it0 = mind.intentions._get(arg)
+            before = (it0.status, getattr(it0, "action_state", "not_started"))
             it = mind.intentions.mark_action_state(arg, state, note)
+            mind.record_intention_change(arg, "action_state", before[0], before[1],
+                                         it.status, getattr(it, "action_state", "not_started"), note)
             print(_fmt_intention(it))
         except Exception as e:
             print(f"  {e}")
@@ -109,6 +113,8 @@ def _do_intend(mind):
         }
         note = rest or cmd
         try:
+            it0 = mind.intentions._get(arg)
+            before = (it0.status, getattr(it0, "action_state", "not_started"))
             if cmd == "resume":
                 it = mind.intentions._get(arg)
                 it.status = "active"
@@ -117,7 +123,10 @@ def _do_intend(mind):
                 print(_fmt_intention(it))
             else:
                 mind.intentions.record_outcome(arg, note, status=status_map[cmd])
-                print(_fmt_intention(mind.intentions._get(arg)))
+                it = mind.intentions._get(arg)
+                print(_fmt_intention(it))
+            mind.record_intention_change(arg, f"status:{cmd}", before[0], before[1],
+                                         it.status, getattr(it, "action_state", "not_started"), note)
         except Exception as e:
             print(f"  {e}")
         return

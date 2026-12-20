@@ -44,6 +44,8 @@ class Interpretation:
     timestamp: float
     based_on: List[str] = field(default_factory=list)
     supersedes: Optional[str] = None
+    reading_type: str = ""
+    touch_count: int = 0
 
 
 @dataclass
@@ -170,12 +172,25 @@ class ExperienceLedger:
         }
 
     def from_dict(self, data: Dict):
-        self.experiences = {k: Experience(**v) for k, v in
-                            data.get("experiences", {}).items()}
-        self.interpretations = {k: Interpretation(**v) for k, v in
-                                data.get("interpretations", {}).items()}
-        self.evidence = {k: Evidence(**v) for k, v in
-                         data.get("evidence", {}).items()}
+        self.experiences = {}
+        for k, v in (data.get("experiences", {}) or {}).items():
+            try:
+                self.experiences[k] = Experience(**v)
+            except Exception:
+                pass
+        self.interpretations = {}
+        for k, v in (data.get("interpretations", {}) or {}).items():
+            try:
+                known = {f.name for f in Interpretation.__dataclass_fields__.values()}
+                self.interpretations[k] = Interpretation(**{kk: vv for kk, vv in v.items() if kk in known})
+            except Exception:
+                pass
+        self.evidence = {}
+        for k, v in (data.get("evidence", {}) or {}).items():
+            try:
+                self.evidence[k] = Evidence(**v)
+            except Exception:
+                pass
         self.order = list(data.get("order", []))
 
     # -- internals ----------------------------------------------------------

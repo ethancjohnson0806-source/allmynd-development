@@ -4642,17 +4642,20 @@ class AllMynd:
         pending = getattr(self, '_pending_witness', None)
         if pending is not None:
             try:
-                self._last_witness_id = self.witness.observe(
+                wid = self.witness.observe(
                     pending["experience_id"],
                     presence=pending["presence"],
                     valence=pending["valence"],
                     arousal=pending["arousal"],
                     stance=self._last_stance,
                     repeated_word=getattr(self.window, '_last_repeat', None),
+                    source="user",
                 )
+                if wid:
+                    self._last_witness_id = wid
             except Exception:
-                self._last_witness_id = None
-            _dev_witness_id = self._last_witness_id
+                pass
+            _dev_witness_id = getattr(self, "_last_witness_id", None)
             self._pending_witness = None
 
         # ─── Phase 8: Drift ────────────────────────────────────────
@@ -5002,12 +5005,17 @@ class AllMynd:
             marker = "*" if it["id"] == iid else "-"
             sup = f" supersedes={it['supersedes']}" if it.get("supersedes") else ""
             based = f" based_on={','.join(it.get('based_on', []))}" if it.get("based_on") else ""
+            extra = ""
+            if it.get("reading_type"):
+                extra += f" type={it['reading_type']}"
+            if it.get("touch_count"):
+                extra += f" touches={it['touch_count']}"
             lines.append(
-                f"  {marker} [{it['id']}] conf={it['confidence']:.2f} unc={it['uncertainty']:.2f}{sup}{based}"
+                f"  {marker} [{it['id']}] conf={it['confidence']:.2f} unc={it['uncertainty']:.2f}{sup}{based}{extra}"
             )
             lines.append(f"      {it['text']}")
         if t["evidence"]:
-            lines.append("Evidence:")
+            lines.append(f"Evidence ({len(t['evidence'])}):")
             for ev in t["evidence"]:
                 lines.append(f"  - [{ev['id']}] ({ev['source']}): {ev['text']}")
         else:

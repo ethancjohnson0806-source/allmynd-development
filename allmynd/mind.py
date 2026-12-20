@@ -5066,7 +5066,11 @@ class AllMynd:
 
     def record_intention_change(self, intention_id, kind, before_status, before_action,
                                 after_status, after_action, note=""):
-        """Record an explicit intention-management action as an observable event."""
+        """Record an explicit intention-management action as an observable event.
+
+        Also links the change into continuity as traceable evidence (no silent
+        rewrites, no auto-commit). This is provenance, not proof of outcome.
+        """
         try:
             dt = getattr(self, "development_trace", None)
             if dt is None:
@@ -5078,6 +5082,39 @@ class AllMynd:
             }]
             if note:
                 changes.append({"field": "intention.note", "before": "", "after": str(note)[:200]})
+
+            continuity_ids = {}
+            try:
+                # Record the explicit management action as its own experience.
+                exp_id = self.continuity.record(
+                    f"intention {intention_id} {kind}: {before_status}/{before_action} -> {after_status}/{after_action}" +
+                    (f" | note: {str(note)[:120]}" if note else ""),
+                    np.asarray(getattr(self, "state", np.zeros(128, dtype=np.float32)), dtype=np.float32),
+                    source="self",
+                    turn=int(getattr(self, "turn_count", 0)),
+                    tags=["intention", kind],
+                )
+                continuity_ids["experience_id"] = exp_id
+                # Link as evidence to the last witnessed experience when available.
+                last_wid = getattr(self, "_last_witness_id", None)
+                if last_wid and last_wid in self.continuity.interpretations:
+                    interp = self.continuity.interpretations[last_wid]
+                    evid = self.continuity.add_evidence(
+                        interp.experience_id,
+                        f"Intention change ({kind}) on {intention_id}: {before_status}/{before_action} -> {after_status}/{after_action}",
+                        source="self",
+                    )
+                    if evid not in interp.based_on:
+                        interp.based_on.append(evid)
+                    continuity_ids["linked_witness_id"] = last_wid
+                    continuity_ids["evidence_id"] = evid
+                    self._last_witness_evidence_id = evid
+                self._last_intention_evidence_id = continuity_ids.get("evidence_id")
+            except Exception:
+                pass
+
+            if continuity_ids:
+                changes.append({"field": "continuity.link", "before": None, "after": continuity_ids})
             return dt.record_manual(
                 turn=int(getattr(self, "turn_count", 0)),
                 source="user",

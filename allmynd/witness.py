@@ -110,19 +110,28 @@ class Witness:
             overlap = keys & _keywords(exp.text)
             if not overlap:
                 continue
-            evid = self.ledger.add_evidence(
-                interp.experience_id,
-                f"Related later experience ({source}): {str(text)[:160]}",
-                source=source,
-            )
-            if evid not in interp.based_on:
+            note = f"Related later experience ({source}): {str(text)[:160]}"
+            # Avoid duplicate evidence spam for identical notes.
+            already = False
+            for evid_id in (interp.based_on or []):
+                ev = self.ledger.evidence.get(evid_id)
+                if ev and ev.text == note:
+                    already = True
+                    break
+            if not already:
+                evid = self.ledger.add_evidence(interp.experience_id, note, source=source)
                 interp.based_on.append(evid)
-            try:
-                interp.touch_count = int(getattr(interp, "touch_count", 0)) + 1
-            except Exception:
-                pass
-            touched.append({"interpretation_id": interp.id, "evidence_id": evid,
-                            "overlap": sorted(list(overlap))[:5]})
+                try:
+                    interp.touch_count = int(getattr(interp, "touch_count", 0)) + 1
+                    # Conservative confidence nudge from repeated related evidence.
+                    # Hard-capped and never a proof/certainty signal.
+                    base = float(getattr(interp, "confidence", 0.3))
+                    interp.confidence = round(min(self.confidence_ceiling, max(base, base + 0.01)), 3)
+                    interp.uncertainty = round(max(0.0, 1.0 - float(interp.confidence)), 3)
+                except Exception:
+                    pass
+                touched.append({"interpretation_id": interp.id, "evidence_id": evid,
+                                "overlap": sorted(list(overlap))[:5]})
             if len(touched) >= 2:
                 break
         return touched
@@ -169,9 +178,12 @@ class Witness:
         parts.append("This is an uncertain first reading, not a fact.")
         text = " ".join(parts)
 
+        # Small, capped nudge from passive touches (related later evidence).
+        # This is bookkeeping, not proof of understanding.
+        touch_nudge = min(0.10, 0.02 * len(touched))
         confidence = min(
             self.confidence_ceiling,
-            base_conf + 0.10 * abs(valence) + 0.05 * max(0.0, min(1.0, presence)),
+            base_conf + 0.10 * abs(valence) + 0.05 * max(0.0, min(1.0, presence)) + touch_nudge,
         )
         iid = self.ledger.interpret(
             experience_id, text,

@@ -230,6 +230,33 @@ class LiveWiringTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_intention_change_links_continuity_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                random.seed(0); np.random.seed(0)
+                mind = AllMynd()
+                # Create a witnessed experience so there is a target reading.
+                mind.generate_response("I like coding at night")
+                cand = {
+                    "purpose": "explore code", "why": "test", "source": "desire",
+                    "constraints": [], "completion_criteria": ["recorded"], "review_after_turns": 5,
+                }
+                iid = mind.intentions.commit(**cand, turn=mind.turn_count)
+                mind.record_intention_change(iid, "commit", "(none)", "(none)", "active", "not_started", cand.get("purpose", ""))
+                # A continuity self-experience was recorded and evidence linked.
+                exp = [e for e in mind.continuity.experiences.values() if 'intention' in (e.tags or [])]
+                self.assertTrue(exp)
+                self.assertIsNotNone(getattr(mind, '_last_witness_evidence_id', None))
+                # Development trace captured the change.
+                last = mind.development_trace.last()
+                self.assertIsNotNone(last)
+                summary = last.summary if hasattr(last, 'summary') else last.get('summary', '')
+                self.assertIn('intention', summary)
+            finally:
+                os.chdir(previous)
+
 
 if __name__ == "__main__":
     unittest.main()

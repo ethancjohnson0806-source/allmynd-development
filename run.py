@@ -73,6 +73,9 @@ def _do_intend(mind):
         if not cand:
             print("  no candidate to accept")
             return
+        if not mind.authorize_protected_change("intention", source="user"):
+            print("  blocked: intention change not authorized")
+            return
         iid = mind.intentions.commit(**cand, turn=mind.turn_count)
         mind.record_intention_change(iid, "commit", "(none)", "(none)",
                                      "active", "not_started", cand.get("purpose", ""))
@@ -164,6 +167,9 @@ def _do_intend(mind):
     if cmd in ("done", "complete", "abandon", "decline", "pause", "hold", "resume"):
         if not arg:
             print(f"  usage: /intend {cmd} <id> [note]")
+            return
+        if not mind.authorize_protected_change("intention", source="user"):
+            print("  blocked: intention change not authorized")
             return
         status_map = {
             "done": "completed", "complete": "completed",

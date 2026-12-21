@@ -122,12 +122,31 @@ class IntentionLedger:
             intention.action_state = "cancelled"
         return outcome
 
+    def _idempotency_conflict(self, intention_id: str, idempotency_key: str):
+        key = str(idempotency_key or "").strip()
+        if not key:
+            return None
+        for iid, it in self.intentions.items():
+            if iid == intention_id:
+                continue
+            if str(getattr(it, "idempotency_key", "") or "") != key:
+                continue
+            # Any non-terminal or ambiguous record with same key is a conflict.
+            if it.status in ("active", "paused", "hold") or it.action_state in ("started_unknown", "in_progress", "waiting"):
+                return it
+        return None
+
     def mark_action_state(self, intention_id: str, state: str, note: str = "",
                           action_id: str = "", action_kind: str = "",
                           idempotency_key: str = "", receipt: Optional[Dict[str, Any]] = None):
         if state not in ACTION_STATES:
             raise ValueError(f"unknown action_state {state!r}")
         intention = self._get(intention_id)
+        if idempotency_key:
+            conflict = self._idempotency_conflict(intention_id, idempotency_key)
+            if conflict is not None:
+                raise ValueError(
+                    f"idempotency_key already used by intention {conflict.id} (status={conflict.status}, action={conflict.action_state})")
         intention.action_state = state
         if action_id:
             intention.action_id = str(action_id)
@@ -152,6 +171,12 @@ class IntentionLedger:
         intention = self._get(intention_id)
         merged = dict(getattr(intention, "action_receipt", {}) or {})
         merged.update(dict(receipt or {}))
+        idem = str(merged.get("idempotency_key") or "").strip()
+        if idem:
+            conflict = self._idempotency_conflict(intention_id, idem)
+            if conflict is not None:
+                raise ValueError(
+                    f"idempotency_key already used by intention {conflict.id} (status={conflict.status}, action={conflict.action_state})")
         intention.action_receipt = merged
         for k in ("action_id", "action_kind", "idempotency_key"):
             if k in merged and merged[k]:

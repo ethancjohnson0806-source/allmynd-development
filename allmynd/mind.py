@@ -5106,6 +5106,18 @@ class AllMynd:
             return None
 
 
+    def authorize_protected_change(self, domain: str, source: str = "user") -> bool:
+        """Small State Authority guard.
+
+        Not full auth/signing. It only blocks implicit/non-explicit sources from
+        protected identity/action transitions.
+        """
+        allowed = {"user", "self_explicit"}
+        if str(source) not in allowed:
+            return False
+        # domain is informational for now (identity/action)
+        return domain in {"identity", "action", "intention"}
+
     def record_identity_change(self, field: str, before, after, source: str = "user"):
         """Record an explicit identity/self-model change as observable provenance."""
         try:

@@ -301,6 +301,21 @@ class LiveWiringTests(unittest.TestCase):
         self.assertEqual(it.idempotency_key, "idem_1")
         self.assertFalse(it.can_resume_action())
 
+    def test_idempotency_key_conflict_is_blocked(self):
+        ledger = IntentionLedger()
+        a = ledger.commit("first", why="u", source="user", turn=1)
+        b = ledger.commit("second", why="u", source="user", turn=1)
+        ledger.mark_action_state(a, "started_unknown", "sent", idempotency_key="same-key")
+        with self.assertRaises(ValueError):
+            ledger.mark_action_state(b, "started_unknown", "sent again", idempotency_key="same-key")
+
+    def test_state_authority_blocks_non_explicit_identity_source(self):
+        mind = AllMynd.__new__(AllMynd)
+        # minimal: call method directly
+        from allmynd.mind import AllMynd as M
+        self.assertFalse(M.authorize_protected_change(mind, "identity", source="system"))
+        self.assertTrue(M.authorize_protected_change(mind, "identity", source="user"))
+
     def test_identity_change_records_continuity(self):
         with tempfile.TemporaryDirectory() as directory:
             previous = os.getcwd()

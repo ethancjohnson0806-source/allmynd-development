@@ -99,6 +99,9 @@ def _do_intend(mind):
             print("  usage: /intend action <id> <state> [note] [action_id=<id>] [idempotency=<key>] [kind=<kind>]")
             print("  states: not_started started_unknown in_progress completed failed cancelled waiting")
             return
+        if not mind.authorize_protected_change("action", source="user"):
+            print("  blocked: action change not authorized")
+            return
         parts2 = rest.split()
         state = parts2[0].lower()
         action_id = action_kind = idem = ""
@@ -119,6 +122,40 @@ def _do_intend(mind):
             it = mind.intentions.mark_action_state(arg, state, note, action_id=action_id,
                                                    action_kind=action_kind, idempotency_key=idem)
             mind.record_intention_change(arg, "action_state", before[0], before[1],
+                                         it.status, getattr(it, "action_state", "not_started"), note)
+            print(_fmt_intention(it))
+        except Exception as e:
+            print(f"  {e}")
+        return
+    if cmd == "receipt":
+        if not arg or not rest:
+            print("  usage: /intend receipt <id> [action_id=...] [idempotency=...] [kind=...] [note...]")
+            return
+        if not mind.authorize_protected_change("action", source="user"):
+            print("  blocked: action change not authorized")
+            return
+        action_id = action_kind = idem = ""
+        note_parts = []
+        for p in rest.split():
+            if p.startswith("action_id="):
+                action_id = p.split("=", 1)[1]
+            elif p.startswith("idempotency="):
+                idem = p.split("=", 1)[1]
+            elif p.startswith("kind="):
+                action_kind = p.split("=", 1)[1]
+            else:
+                note_parts.append(p)
+        note = " ".join(note_parts).strip()
+        receipt = {}
+        if action_id: receipt["action_id"] = action_id
+        if action_kind: receipt["action_kind"] = action_kind
+        if idem: receipt["idempotency_key"] = idem
+        if note: receipt["note"] = note
+        try:
+            it0 = mind.intentions._get(arg)
+            before = (it0.status, getattr(it0, "action_state", "not_started"))
+            it = mind.intentions.record_action_receipt(arg, receipt, note=note)
+            mind.record_intention_change(arg, "receipt", before[0], before[1],
                                          it.status, getattr(it, "action_state", "not_started"), note)
             print(_fmt_intention(it))
         except Exception as e:
@@ -154,7 +191,7 @@ def _do_intend(mind):
         return
 
     if cmd:
-        print("  usage: /intend [propose|accept|all|action <id> <state> [note] [action_id=...] [idempotency=...] [kind=...]|done|abandon|decline|pause|hold|resume <id> [note]]")
+        print("  usage: /intend [propose|accept|all|action <id> <state> [note] [action_id=...] [idempotency=...] [kind=...]|receipt <id> [action_id=...] [idempotency=...] [kind=...] [note]|done|abandon|decline|pause|hold|resume <id> [note]]")
         return
 
     active = mind.intentions.active()
@@ -484,6 +521,9 @@ def handle_command(user_input, mind):
             print("  " + mind.self_model.status(getattr(mind, "node_id", "")))
         else:
             try:
+                if not mind.authorize_protected_change("identity", source="user"):
+                    print("  blocked: identity change not authorized")
+                    return "HANDLED"
                 before = mind.self_model.name
                 name = mind.self_model.guarded_update("name", arg, turn=getattr(mind, "turn_count", 0), source="user")
                 try:

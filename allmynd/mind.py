@@ -5064,6 +5064,47 @@ class AllMynd:
         self._last_intention_candidate = candidate
         return candidate
 
+    def record_common_sense_evidence(self, claim: str, conclusion: str, why: str = ""):
+        """Record a read-only Common Sense consult as continuity evidence.
+
+        This is external/borrowed evidence only. It does NOT change identity,
+        goals, intentions, or moral values.
+        """
+        try:
+            dt = getattr(self, "development_trace", None)
+            exp_id = self.continuity.record(
+                f"Common Sense consult: {claim} => {conclusion}",
+                np.asarray(getattr(self, "state", np.zeros(128, dtype=np.float32)), dtype=np.float32),
+                source="external",
+                turn=int(getattr(self, "turn_count", 0)),
+                tags=["common_sense", "evidence", "read_only"],
+            )
+            # Also attach to last witnessed reading when available (provenance link).
+            evid_id = None
+            last_wid = getattr(self, "_last_witness_id", None)
+            if last_wid and last_wid in self.continuity.interpretations:
+                interp = self.continuity.interpretations[last_wid]
+                evid_id = self.continuity.add_evidence(
+                    interp.experience_id,
+                    f"Common Sense (read-only): {claim} => {conclusion}. why={str(why)[:180]}",
+                    source="external",
+                )
+                if evid_id not in interp.based_on:
+                    interp.based_on.append(evid_id)
+                self._last_witness_evidence_id = evid_id
+            if dt is not None:
+                dt.record_manual(
+                    turn=int(getattr(self, "turn_count", 0)),
+                    source="external",
+                    summary=f"common_sense consult: {claim} => {conclusion}",
+                    changes=[{"field": "common_sense.consult", "before": None,
+                              "after": {"claim": str(claim)[:160], "conclusion": str(conclusion)[:40], "experience_id": exp_id, "evidence_id": evid_id}}],
+                    stance=getattr(self, "_last_stance", None),
+                )
+            return {"experience_id": exp_id, "evidence_id": evid_id}
+        except Exception:
+            return None
+
     def record_intention_change(self, intention_id, kind, before_status, before_action,
                                 after_status, after_action, note=""):
         """Record an explicit intention-management action as an observable event.

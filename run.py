@@ -348,7 +348,7 @@ def _do_teach(arg, mind):
     print(msg)
     print("  /save to keep it.")
 
-def _do_sense(arg):
+def _do_sense(mind, arg):
     """Optional Common Sense consult (read-only, offline)."""
     arg = (arg or "").strip()
     if not arg or arg.lower() in ("help", "?"):
@@ -378,11 +378,19 @@ def _do_sense(arg):
         return
     query = kind_of(left, right)
     proof = consult(facts, query)
+    conclusion = 'YES' if proof.conclusion else 'UNKNOWN'
     lines = []
-    lines.append(f"Common Sense ({os.path.basename(kb_path)}): {'YES' if proof.conclusion else 'UNKNOWN'}")
+    lines.append(f"Common Sense ({os.path.basename(kb_path)}): {conclusion}")
     lines.append(f"  claim: {left} is-a {right}")
     lines.append(f"  why: {proof.why}")
     lines.append("  note: read-only evidence; not written into mind identity/memory.")
+    # Traceable evidence only; never writes identity/goals.
+    try:
+        if mind is not None and hasattr(mind, 'record_common_sense_evidence'):
+            mind.record_common_sense_evidence(claim=f"{left} is-a {right}", conclusion=conclusion, why=str(proof.why)[:240])
+            lines.append("  recorded: continuity evidence (read-only).")
+    except Exception:
+        pass
     print("\n".join(lines))
 
 
@@ -429,7 +437,7 @@ def handle_command(user_input, mind):
         print()
         return "HANDLED"
     if _raw.lower() == "sense" or _raw.lower().startswith("sense "):
-        _do_sense(_raw[5:].strip())
+        _do_sense(mind, _raw[5:].strip())
         return "HANDLED"
     if _raw.lower() in ("plan on", "plan off"):
         mind.plan_layer.enabled = _raw.lower().endswith("on")
@@ -456,7 +464,7 @@ def handle_command(user_input, mind):
             print("  " + mind.self_model.status(getattr(mind, "node_id", "")))
         else:
             try:
-                name = mind.self_model.set_name(arg, turn=getattr(mind, "turn_count", 0))
+                name = mind.self_model.guarded_update("name", arg, turn=getattr(mind, "turn_count", 0), source="user")
                 print(f"  name set: {name}")
             except Exception as e:
                 print(f"  {e}")

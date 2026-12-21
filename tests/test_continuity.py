@@ -257,6 +257,39 @@ class LiveWiringTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_common_sense_consult_records_read_only_evidence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                random.seed(0); np.random.seed(0)
+                mind = AllMynd()
+                mind.generate_response("I like coding at night")
+                before = len(mind.continuity.experiences)
+                res = mind.record_common_sense_evidence("dog is-a animal", "YES", "test why")
+                self.assertIsNotNone(res)
+                self.assertGreater(len(mind.continuity.experiences), before)
+                exps = [e for e in mind.continuity.experiences.values() if 'common_sense' in (e.tags or [])]
+                self.assertTrue(exps)
+                # Must not mutate identity/goals.
+                self.assertEqual(mind.self_model.name, "ALL MY'ND")
+                self.assertEqual(len(mind.intentions.order), 0)
+            finally:
+                os.chdir(previous)
+
+    def test_self_model_guarded_update_rejects_unknown_and_implicit(self):
+        from allmynd.self_model import SelfModel
+        sm = SelfModel()
+        sm.guarded_update('name', 'Test Name', turn=1, source='user')
+        self.assertEqual(sm.name, 'Test Name')
+        with self.assertRaises(ValueError):
+            sm.guarded_update('name', 'X', turn=2, source='random')
+        with self.assertRaises(ValueError):
+            sm.guarded_update('goals', 'take over', turn=2, source='user')
+        # protected field direct setter route only
+        with self.assertRaises(ValueError):
+            sm.guarded_update('self_labels', ['hacker'], turn=2, source='user')
+
 
 if __name__ == "__main__":
     unittest.main()

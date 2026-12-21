@@ -117,6 +117,11 @@ class IntentionLedger:
         intention.outcomes.append(outcome)
         intention.status = status
         if status == "completed":
+            # Don't silently clear ambiguous external-action state.
+            if intention.action_state in ("started_unknown", "in_progress"):
+                has_trace = bool(getattr(intention, "action_id", "") or getattr(intention, "idempotency_key", "") or getattr(intention, "action_receipt", None))
+                if not has_trace:
+                    intention.action_note = (str(getattr(intention, "action_note", "") or "") + " [COMPLETED_WITHOUT_ACTION_TRACE]").strip()
             intention.action_state = "completed"
         elif status in ("abandoned", "declined"):
             intention.action_state = "cancelled"
@@ -147,6 +152,11 @@ class IntentionLedger:
             if conflict is not None:
                 raise ValueError(
                     f"idempotency_key already used by intention {conflict.id} (status={conflict.status}, action={conflict.action_state})")
+        # Safety: do not mark ambiguous external action as completed without trace.
+        if state == "completed" and intention.action_state in ("started_unknown", "in_progress"):
+            has_trace = bool(action_id or idempotency_key or receipt or intention.action_id or intention.idempotency_key or intention.action_receipt)
+            if not has_trace:
+                raise ValueError("cannot mark ambiguous action completed without action_id/idempotency/receipt")
         intention.action_state = state
         if action_id:
             intention.action_id = str(action_id)

@@ -309,6 +309,16 @@ class LiveWiringTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ledger.mark_action_state(b, "started_unknown", "sent again", idempotency_key="same-key")
 
+    def test_ambiguous_action_cannot_complete_without_trace(self):
+        ledger = IntentionLedger()
+        iid = ledger.commit("send msg", why="user", source="user", turn=1)
+        ledger.mark_action_state(iid, "started_unknown", "asked external system; no receipt")
+        with self.assertRaises(ValueError):
+            ledger.mark_action_state(iid, "completed", "looks done")
+        # With trace id it can be completed explicitly.
+        ledger.mark_action_state(iid, "completed", "confirmed", action_id="act_ok")
+        self.assertEqual(ledger.intentions[iid].action_state, "completed")
+
     def test_state_authority_blocks_non_explicit_identity_source(self):
         mind = AllMynd.__new__(AllMynd)
         # minimal: call method directly

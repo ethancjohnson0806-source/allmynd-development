@@ -58,6 +58,13 @@ class Intention:
     # external action can be repeated. Default is conservative.
     action_state: str = "not_started"
     action_note: str = ""
+    # External-action safety scaffolding (no executor yet). If an action was
+    # started or may have been started, an id/receipt makes it traceable and
+    # prevents blind repeats.
+    action_id: str = ""
+    action_kind: str = ""
+    idempotency_key: str = ""
+    action_receipt: Dict[str, Any] = field(default_factory=dict)
 
     def is_open(self) -> bool:
         # "hold" is intentionally not open: it stays parked and is not surfaced
@@ -66,7 +73,8 @@ class Intention:
 
     def can_resume_action(self) -> bool:
         """True only when there is no ambiguous/started external action."""
-        return self.action_state == "not_started" and not self.outcomes
+        return (self.action_state == "not_started" and not self.outcomes
+                and not self.action_id and not self.idempotency_key)
 
 
 class IntentionLedger:
@@ -114,14 +122,42 @@ class IntentionLedger:
             intention.action_state = "cancelled"
         return outcome
 
-    def mark_action_state(self, intention_id: str, state: str, note: str = ""):
+    def mark_action_state(self, intention_id: str, state: str, note: str = "",
+                          action_id: str = "", action_kind: str = "",
+                          idempotency_key: str = "", receipt: Optional[Dict[str, Any]] = None):
         if state not in ACTION_STATES:
             raise ValueError(f"unknown action_state {state!r}")
         intention = self._get(intention_id)
         intention.action_state = state
+        if action_id:
+            intention.action_id = str(action_id)
+        if action_kind:
+            intention.action_kind = str(action_kind)
+        if idempotency_key:
+            intention.idempotency_key = str(idempotency_key)
+        if receipt:
+            merged = dict(getattr(intention, "action_receipt", {}) or {})
+            merged.update(receipt)
+            intention.action_receipt = merged
         if note:
             intention.action_note = str(note)
             intention.progress.append(f"[action:{state}] {note}")
+        # Any ambiguous/started state with no explicit id gets a warning note marker.
+        if state in ("started_unknown", "in_progress") and not (intention.action_id or intention.idempotency_key):
+            if "NO_ACTION_ID" not in intention.action_note:
+                intention.action_note = (intention.action_note + " [NO_ACTION_ID]").strip()
+        return intention
+
+    def record_action_receipt(self, intention_id: str, receipt: Dict[str, Any], note: str = ""):
+        intention = self._get(intention_id)
+        merged = dict(getattr(intention, "action_receipt", {}) or {})
+        merged.update(dict(receipt or {}))
+        intention.action_receipt = merged
+        for k in ("action_id", "action_kind", "idempotency_key"):
+            if k in merged and merged[k]:
+                setattr(intention, k, str(merged[k]))
+        if note:
+            intention.progress.append(f"[receipt] {note}")
         return intention
 
     def review_due(self, current_turn: int) -> List[Intention]:
@@ -169,4 +205,10 @@ class IntentionLedger:
         outcomes = [Outcome(**o) for o in data.get("outcomes", [])]
         base = dict(data)
         base["outcomes"] = outcomes
-        return Intention(**base)
+        # Backward compat: old saves lack action id/receipt fields.
+        base.setdefault("action_id", "")
+        base.setdefault("action_kind", "")
+        base.setdefault("idempotency_key", "")
+        base.setdefault("action_receipt", {})
+        known = {f.name for f in Intention.__dataclass_fields__.values()}
+        return Intention(**{k: v for k, v in base.items() if k in known})

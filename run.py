@@ -48,9 +48,16 @@ SLASH_COMMANDS = {
 def _fmt_intention(it):
     action = getattr(it, "action_state", "not_started")
     note = f" note={it.action_note}" if getattr(it, "action_note", "") else ""
+    aid = getattr(it, "action_id", "") or ""
+    ikey = getattr(it, "idempotency_key", "") or ""
+    extra = ""
+    if aid:
+        extra += f" action_id={aid}"
+    if ikey:
+        extra += f" idem={ikey}"
     warn = " [DO NOT REPEAT EXTERNAL ACTION]" if action in ("started_unknown", "in_progress") else ""
     return (f"  [{it.id}] {it.purpose} (status={it.status}, action={action}, "
-            f"source={it.source}, turn {it.created_turn}){warn}{note}")
+            f"source={it.source}, turn {it.created_turn}){warn}{extra}{note}")
 
 
 def _do_intend(mind):
@@ -89,15 +96,28 @@ def _do_intend(mind):
         return
     if cmd == "action":
         if not arg or not rest:
-            print("  usage: /intend action <id> <state> [note]")
+            print("  usage: /intend action <id> <state> [note] [action_id=<id>] [idempotency=<key>] [kind=<kind>]")
             print("  states: not_started started_unknown in_progress completed failed cancelled waiting")
             return
-        state = rest.split()[0].lower()
-        note = " ".join(rest.split()[1:]).strip()
+        parts2 = rest.split()
+        state = parts2[0].lower()
+        action_id = action_kind = idem = ""
+        note_parts = []
+        for p in parts2[1:]:
+            if p.startswith("action_id="):
+                action_id = p.split("=", 1)[1]
+            elif p.startswith("idempotency="):
+                idem = p.split("=", 1)[1]
+            elif p.startswith("kind="):
+                action_kind = p.split("=", 1)[1]
+            else:
+                note_parts.append(p)
+        note = " ".join(note_parts).strip()
         try:
             it0 = mind.intentions._get(arg)
             before = (it0.status, getattr(it0, "action_state", "not_started"))
-            it = mind.intentions.mark_action_state(arg, state, note)
+            it = mind.intentions.mark_action_state(arg, state, note, action_id=action_id,
+                                                   action_kind=action_kind, idempotency_key=idem)
             mind.record_intention_change(arg, "action_state", before[0], before[1],
                                          it.status, getattr(it, "action_state", "not_started"), note)
             print(_fmt_intention(it))
@@ -134,7 +154,7 @@ def _do_intend(mind):
         return
 
     if cmd:
-        print("  usage: /intend [propose|accept|all|action <id> <state> [note]|done|abandon|decline|pause|hold|resume <id> [note]]")
+        print("  usage: /intend [propose|accept|all|action <id> <state> [note] [action_id=...] [idempotency=...] [kind=...]|done|abandon|decline|pause|hold|resume <id> [note]]")
         return
 
     active = mind.intentions.active()
@@ -464,7 +484,12 @@ def handle_command(user_input, mind):
             print("  " + mind.self_model.status(getattr(mind, "node_id", "")))
         else:
             try:
+                before = mind.self_model.name
                 name = mind.self_model.guarded_update("name", arg, turn=getattr(mind, "turn_count", 0), source="user")
+                try:
+                    mind.record_identity_change("name", before, name, source="user")
+                except Exception:
+                    pass
                 print(f"  name set: {name}")
             except Exception as e:
                 print(f"  {e}")

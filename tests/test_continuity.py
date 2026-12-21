@@ -290,6 +290,34 @@ class LiveWiringTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sm.guarded_update('self_labels', ['hacker'], turn=2, source='user')
 
+    def test_action_idempotency_fields_persist_and_block_resume(self):
+        ledger = IntentionLedger()
+        iid = ledger.commit("send msg", why="user", source="user", turn=1)
+        ledger.mark_action_state(iid, "started_unknown", "asked external system", action_id="act_123", idempotency_key="idem_1")
+        restored = IntentionLedger()
+        restored.from_dict(json.loads(json.dumps(ledger.to_dict())))
+        it = restored.intentions[iid]
+        self.assertEqual(it.action_id, "act_123")
+        self.assertEqual(it.idempotency_key, "idem_1")
+        self.assertFalse(it.can_resume_action())
+
+    def test_identity_change_records_continuity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                random.seed(0); np.random.seed(0)
+                mind = AllMynd()
+                mind.generate_response("hello there")
+                before = len(mind.continuity.experiences)
+                res = mind.record_identity_change("name", "ALL MY'ND", "Test", source="user")
+                self.assertIsNotNone(res)
+                self.assertGreater(len(mind.continuity.experiences), before)
+                exps = [e for e in mind.continuity.experiences.values() if 'identity' in (e.tags or [])]
+                self.assertTrue(exps)
+            finally:
+                os.chdir(previous)
+
 
 if __name__ == "__main__":
     unittest.main()

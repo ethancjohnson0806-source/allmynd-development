@@ -5105,6 +5105,42 @@ class AllMynd:
         except Exception:
             return None
 
+
+    def record_identity_change(self, field: str, before, after, source: str = "user"):
+        """Record an explicit identity/self-model change as observable provenance."""
+        try:
+            dt = getattr(self, "development_trace", None)
+            exp_id = self.continuity.record(
+                f"identity change ({field}): {str(before)[:80]} -> {str(after)[:80]}",
+                np.asarray(getattr(self, "state", np.zeros(128, dtype=np.float32)), dtype=np.float32),
+                source="self",
+                turn=int(getattr(self, "turn_count", 0)),
+                tags=["identity", "self_model", str(field)],
+            )
+            evid_id = None
+            last_wid = getattr(self, "_last_witness_id", None)
+            if last_wid and last_wid in self.continuity.interpretations:
+                interp = self.continuity.interpretations[last_wid]
+                evid_id = self.continuity.add_evidence(
+                    interp.experience_id,
+                    f"Identity change ({field}) by {source}: {str(before)[:80]} -> {str(after)[:80]}",
+                    source="self",
+                )
+                if evid_id not in interp.based_on:
+                    interp.based_on.append(evid_id)
+                self._last_witness_evidence_id = evid_id
+            if dt is not None:
+                dt.record_manual(
+                    turn=int(getattr(self, "turn_count", 0)),
+                    source=source,
+                    summary=f"identity {field} changed",
+                    changes=[{"field": f"self_model.{field}", "before": str(before)[:120], "after": str(after)[:120],
+                              "experience_id": exp_id, "evidence_id": evid_id}],
+                    stance=getattr(self, "_last_stance", None),
+                )
+            return {"experience_id": exp_id, "evidence_id": evid_id}
+        except Exception:
+            return None
     def record_intention_change(self, intention_id, kind, before_status, before_action,
                                 after_status, after_action, note=""):
         """Record an explicit intention-management action as an observable event.

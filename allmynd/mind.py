@@ -3724,7 +3724,17 @@ class AllMynd:
         if any(c in word for c in r">$~|&;{}[]()"):
             return False
         # Filter known non-words that appear in terminal context
-        if word.lower() in ("bash", "python", "downloads", "allmynd", "deepseek"):
+        wl = word.lower()
+        if wl in ("bash", "python", "downloads", "allmynd", "deepseek"):
+            return False
+        # Reject tokens with digits/underscores and obvious junk.
+        if not all(c.isalpha() or c == "'" for c in word):
+            return False
+        # Single-letter tokens: only a/i are normal words.
+        if len(wl) == 1 and wl not in ("a", "i"):
+            return False
+        # Require a vowel-like letter to avoid consonant-noise tokens (mh, wsnt, thst).
+        if len(wl) >= 2 and not any(c in "aeiouy" for c in wl):
             return False
         return True
 

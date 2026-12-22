@@ -124,6 +124,20 @@ class VocabularyHygieneTests(unittest.TestCase):
         self.assertEqual(set(mind.word_strength), {"hello"})
         self.assertEqual(set(mind.word_vectors_ternary), {"hello"})
 
+    def test_is_valid_vocabulary_word_rejects_noise_tokens(self):
+        mind = AllMynd.__new__(AllMynd)
+        self.assertTrue(mind.is_valid_vocabulary_word("hello"))
+        self.assertTrue(mind.is_valid_vocabulary_word("try"))
+        self.assertTrue(mind.is_valid_vocabulary_word("sky"))
+        self.assertTrue(mind.is_valid_vocabulary_word("a"))
+        self.assertTrue(mind.is_valid_vocabulary_word("I".lower()))
+        self.assertFalse(mind.is_valid_vocabulary_word("mh"))
+        self.assertFalse(mind.is_valid_vocabulary_word("wsnt"))
+        self.assertFalse(mind.is_valid_vocabulary_word("2+2="))
+        self.assertFalse(mind.is_valid_vocabulary_word("_"))
+        self.assertFalse(mind.is_valid_vocabulary_word("s"))
+        self.assertFalse(mind.is_valid_vocabulary_word("(deepseek)"))
+
 
 class LiveWiringTests(unittest.TestCase):
     def test_experience_attribution_and_field_memory_survive_restart(self):

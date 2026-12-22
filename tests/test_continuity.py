@@ -319,6 +319,21 @@ class LiveWiringTests(unittest.TestCase):
         ledger.mark_action_state(iid, "completed", "confirmed", action_id="act_ok")
         self.assertEqual(ledger.intentions[iid].action_state, "completed")
 
+    def test_record_outcome_cannot_complete_ambiguous_action_without_trace(self):
+        ledger = IntentionLedger()
+        iid = ledger.commit("send msg", why="user", source="user", turn=1)
+        ledger.mark_action_state(iid, "started_unknown", "asked external system; no receipt")
+        with self.assertRaises(ValueError):
+            ledger.record_outcome(iid, "looks done", status="completed")
+        self.assertEqual(ledger.intentions[iid].status, "active")
+        self.assertEqual(ledger.intentions[iid].action_state, "started_unknown")
+        self.assertEqual(ledger.intentions[iid].outcomes, [])
+        # With a receipt, explicit completion is allowed.
+        ledger.record_action_receipt(iid, {"action_id": "act_ok", "note": "confirmed"}, note="confirmed")
+        ledger.record_outcome(iid, "confirmed done", status="completed")
+        self.assertEqual(ledger.intentions[iid].status, "completed")
+        self.assertEqual(ledger.intentions[iid].action_state, "completed")
+
     def test_state_authority_blocks_non_explicit_identity_source(self):
         mind = AllMynd.__new__(AllMynd)
         # minimal: call method directly

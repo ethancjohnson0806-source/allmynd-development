@@ -5,6 +5,7 @@
 The living mind. Load, talk, save, quit.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -96,6 +97,32 @@ def _do_intend(mind):
             return
         for it in items:
             print(_fmt_intention(it))
+        return
+    if cmd == "show":
+        if not arg:
+            print("  usage: /intend show <id>")
+            return
+        try:
+            it = mind.intentions._get(arg)
+        except Exception as e:
+            print(f"  {e}")
+            return
+        print(_fmt_intention(it))
+        print(f"  why: {it.why}")
+        if it.constraints:
+            print("  constraints: " + "; ".join(it.constraints))
+        if it.completion_criteria:
+            print("  completion: " + "; ".join(it.completion_criteria))
+        if it.action_receipt:
+            print("  receipt: " + json.dumps(it.action_receipt, ensure_ascii=False))
+        if it.progress:
+            print("  progress:")
+            for p in it.progress[-10:]:
+                print("    - " + str(p))
+        if it.outcomes:
+            print("  outcomes:")
+            for o in it.outcomes[-5:]:
+                print(f"    - {o.note} success={o.success}")
         return
     if cmd == "action":
         if not arg or not rest:
@@ -197,7 +224,7 @@ def _do_intend(mind):
         return
 
     if cmd:
-        print("  usage: /intend [propose|accept|all|action <id> <state> [note] [action_id=...] [idempotency=...] [kind=...]|receipt <id> [action_id=...] [idempotency=...] [kind=...] [note]|done|abandon|decline|pause|hold|resume <id> [note]]")
+        print("  usage: /intend [propose|accept|all|show <id>|action <id> <state> [note] [action_id=...] [idempotency=...] [kind=...]|receipt <id> [action_id=...] [idempotency=...] [kind=...] [note]|done|abandon|decline|pause|hold|resume <id> [note]]")
         return
 
     active = mind.intentions.active()

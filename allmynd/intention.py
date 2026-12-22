@@ -112,16 +112,15 @@ class IntentionLedger:
         if status not in STATUSES:
             raise ValueError(f"unknown status {status!r}")
         intention = self._get(intention_id)
+        if status == "completed" and intention.action_state in ("started_unknown", "in_progress"):
+            has_trace = bool(getattr(intention, "action_id", "") or getattr(intention, "idempotency_key", "") or getattr(intention, "action_receipt", None))
+            if not has_trace:
+                raise ValueError("cannot complete intention with ambiguous external action and no trace (add action_id/idempotency/receipt first)")
         outcome = Outcome(timestamp=time.time(), note=str(note), success=success,
                           evidence_ids=list(evidence_ids or []))
         intention.outcomes.append(outcome)
         intention.status = status
         if status == "completed":
-            # Don't silently clear ambiguous external-action state.
-            if intention.action_state in ("started_unknown", "in_progress"):
-                has_trace = bool(getattr(intention, "action_id", "") or getattr(intention, "idempotency_key", "") or getattr(intention, "action_receipt", None))
-                if not has_trace:
-                    intention.action_note = (str(getattr(intention, "action_note", "") or "") + " [COMPLETED_WITHOUT_ACTION_TRACE]").strip()
             intention.action_state = "completed"
         elif status in ("abandoned", "declined"):
             intention.action_state = "cancelled"

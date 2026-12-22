@@ -3721,10 +3721,10 @@ class AllMynd:
         if word != "₩" and not word.isascii():
             return False
         # Filter terminal/shell artifacts that leak into vocabulary
-        if any(c in word for c in r">$~|&;{}[]"):
+        if any(c in word for c in r">$~|&;{}[]()"):
             return False
         # Filter known non-words that appear in terminal context
-        if word.lower() in ("bash", "python", "downloads", "allmynd"):
+        if word.lower() in ("bash", "python", "downloads", "allmynd", "deepseek"):
             return False
         return True
 
@@ -5802,7 +5802,8 @@ class AllMynd:
                 self.gradient_momentum = gm
         if "word_strength" in data:
             for w, v in data["word_strength"].items():
-                self.word_strength[w] = v
+                if isinstance(w, str) and self.is_valid_vocabulary_word(w):
+                    self.word_strength[w] = v
         if "associative_memory" in data:
             self.associative_memory.from_dict(data["associative_memory"])
         if "entanglement_memory" in data:
@@ -6052,9 +6053,11 @@ class AllMynd:
         return "\n".join(out)
 
     def clean_vocabulary(self):
-        bad_words = [w for w in list(self.word_vectors.keys()) if not self.is_valid_vocabulary_word(w)]
+        candidates = set(self.word_vectors.keys()) | set(self.word_strength.keys())
+        bad_words = [w for w in candidates if not self.is_valid_vocabulary_word(w)]
         for w in bad_words:
-            del self.word_vectors[w]
+            if w in self.word_vectors:
+                del self.word_vectors[w]
             if w in self.word_strength:
                 del self.word_strength[w]
             if w in self.word_vectors_ternary:

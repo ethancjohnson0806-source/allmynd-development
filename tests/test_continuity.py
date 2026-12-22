@@ -112,6 +112,19 @@ class IntentionTests(unittest.TestCase):
         self.assertFalse(it.can_resume_action())
 
 
+class VocabularyHygieneTests(unittest.TestCase):
+    def test_clean_vocabulary_removes_parenthesized_and_model_leak_artifacts(self):
+        mind = AllMynd.__new__(AllMynd)
+        mind.word_vectors = {"hello": 1, "(deepseek)": 2}
+        mind.word_vectors_ternary = {"hello": 3, "(deepseek)": 4}
+        mind.word_strength = {"hello": 1.0, "(deepseek)": 2.9, "deepseek": 2.5}
+        removed = mind.clean_vocabulary()
+        self.assertEqual(set(removed), {"(deepseek)", "deepseek"})
+        self.assertEqual(set(mind.word_vectors), {"hello"})
+        self.assertEqual(set(mind.word_strength), {"hello"})
+        self.assertEqual(set(mind.word_vectors_ternary), {"hello"})
+
+
 class LiveWiringTests(unittest.TestCase):
     def test_experience_attribution_and_field_memory_survive_restart(self):
         with tempfile.TemporaryDirectory() as directory:

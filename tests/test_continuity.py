@@ -114,15 +114,26 @@ class IntentionTests(unittest.TestCase):
 
 class VocabularyHygieneTests(unittest.TestCase):
     def test_clean_vocabulary_removes_parenthesized_and_model_leak_artifacts(self):
+        from semantic_engine.query import BigramSystem, PhraseSystem
         mind = AllMynd.__new__(AllMynd)
         mind.word_vectors = {"hello": 1, "(deepseek)": 2}
         mind.word_vectors_ternary = {"hello": 3, "(deepseek)": 4}
         mind.word_strength = {"hello": 1.0, "(deepseek)": 2.9, "deepseek": 2.5}
+        mind.phrase_system = PhraseSystem()
+        mind.phrase_system.phrases["you hear (deepseek)"] = object()
+        mind.phrase_vectors = {"you hear (deepseek)": 1}
+        mind.bigram_system = BigramSystem()
+        mind.bigram_system.observe("hear", "(deepseek)", 3.0)
         removed = mind.clean_vocabulary()
-        self.assertEqual(set(removed), {"(deepseek)", "deepseek"})
+        self.assertIn("(deepseek)", removed)
+        self.assertIn("deepseek", removed)
+        self.assertIn("you hear (deepseek)", removed)
         self.assertEqual(set(mind.word_vectors), {"hello"})
         self.assertEqual(set(mind.word_strength), {"hello"})
         self.assertEqual(set(mind.word_vectors_ternary), {"hello"})
+        self.assertEqual(mind.phrase_system.phrases, {})
+        self.assertEqual(mind.phrase_vectors, {})
+        self.assertEqual(dict(mind.bigram_system.transitions), {})
 
     def test_is_valid_vocabulary_word_rejects_noise_tokens(self):
         mind = AllMynd.__new__(AllMynd)

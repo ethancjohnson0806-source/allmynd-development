@@ -2506,13 +2506,14 @@ class IntegratedLearningSystem:
             return None
         signal = {'type': 'self', 'strength': coherence, 'words': response_words}
         for word in response_words:
-            if word not in STRUCTURAL_WORDS:
+            if word not in STRUCTURAL_WORDS and self.field.is_valid_vocabulary_word(word):
                 if coherence >= 0.7:
                     self.field._reinforce_word_strength(word, 1.05)
                 elif coherence >= 0.4:
                     self.field._reinforce_word_strength(word, 1.02)
-        for i in range(len(response_words) - 1):
-            self.field.bigram_system.observe(response_words[i], response_words[i + 1], coherence * 3.0)
+        clean_words = [w for w in response_words if self.field.is_valid_vocabulary_word(word)]
+        for i in range(len(clean_words) - 1):
+            self.field.bigram_system.observe(clean_words[i], clean_words[i + 1], coherence * 3.0)
         return signal
 
     def _learn_from_memory_replay(self):
@@ -3725,7 +3726,7 @@ class AllMynd:
             return False
         # Filter known non-words that appear in terminal context
         wl = word.lower()
-        if wl in ("bash", "python", "downloads", "allmynd", "deepseek"):
+        if wl in ("bash", "python", "downloads", "allmynd", "deepseek", "soi"):
             return False
         # Reject tokens with digits/underscores and obvious junk.
         if not all(c.isalpha() or c == "'" for c in word):
@@ -4562,7 +4563,8 @@ class AllMynd:
 
             # Store in phrase system
             if presence > 0.6:
-                self.phrase_system.absorb_moment(response_words, presence, self.word_vectors, self.phrase_vectors)
+                clean_response_words = [w for w in response_words if self.is_valid_vocabulary_word(w)]
+                self.phrase_system.absorb_moment(clean_response_words, presence, self.word_vectors, self.phrase_vectors)
 
         # ─── Phase 7: Evaluate ─────────────────────────────────────
 
@@ -5926,6 +5928,8 @@ class AllMynd:
             if w not in self.word_vectors_ternary:
                 self.word_vectors_ternary[w] = word_vector_ternary(w)
 
+        # Drop any legacy noise tokens from vocabulary, phrases and bigrams.
+        self.clean_vocabulary()
         self._load_quantum_sidecar(path)  # fix_quantum_persist
         self._load_focus_sidecar(path)  # fix_map_focus
         self._load_fluency_sidecar(path)  # fix_fluency
@@ -6072,7 +6076,24 @@ class AllMynd:
                 del self.word_strength[w]
             if w in self.word_vectors_ternary:
                 del self.word_vectors_ternary[w]
-        return bad_words
+        # Also prune noise tokens from learned bigrams and crystallized phrases,
+        # which can otherwise reintroduce them into generated replies.
+        bad_phrases = []
+        for sig in list(self.phrase_system.phrases.keys()):
+            if any(not self.is_valid_vocabulary_word(w) for w in sig.split()):
+                del self.phrase_system.phrases[sig]
+                self.phrase_vectors.pop(sig, None)
+                bad_phrases.append(sig)
+        for w1 in list(self.bigram_system.transitions.keys()):
+            if not self.is_valid_vocabulary_word(w1):
+                del self.bigram_system.transitions[w1]
+                continue
+            for w2 in list(self.bigram_system.transitions[w1].keys()):
+                if not self.is_valid_vocabulary_word(w2):
+                    del self.bigram_system.transitions[w1][w2]
+            if not self.bigram_system.transitions[w1]:
+                del self.bigram_system.transitions[w1]
+        return bad_words + bad_phrases
 
     def decay(self):
         self.phrase_system.decay()

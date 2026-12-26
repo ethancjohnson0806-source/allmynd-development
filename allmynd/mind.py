@@ -2590,7 +2590,7 @@ class IntegratedLearningSystem:
             weight = self.learning_modes.get(mode, 0.1)
             for word in signal.get('words', []):
                 word = strip_punct(word)
-                if not word or word in STRUCTURAL_WORDS:
+                if not word or word in STRUCTURAL_WORDS or not self.field.is_valid_vocabulary_word(word):
                     continue
                 current = combined['word_strength'].get(word, 1.0)
                 factor = 1 + signal['strength'] * weight * 0.5
@@ -3678,6 +3678,8 @@ class AllMynd:
         makes the approach to it asymptotic instead of "climb at full
         speed until you slam into a wall."
         """
+        if not self.is_valid_vocabulary_word(word):
+            return
         current = self.word_strength[word]
         span = ceiling - floor
         headroom = max(0.0, (ceiling - current) / span) if span > 0 else 0.0

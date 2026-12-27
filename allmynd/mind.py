@@ -4814,6 +4814,14 @@ class AllMynd:
                     for w, s in candidates
                 ]
 
+            # Mild cross-turn dampening: if Window says one content word is
+            # dominating recent replies, reduce its chance so replies vary.
+            rep = getattr(self.window, "_last_repeat", None)
+            if rep and rep.get("k", 0) >= REP_MIN_COUNT:
+                rw = rep.get("word")
+                if rw:
+                    candidates = [(w, s * 0.25 if w == rw else s) for w, s in candidates]
+
             scores = np.array([max(s, 0.01) for _, s in candidates])
             pick_temp = max(0.18, temp * 0.55)
             scores = scores ** (1.0 / pick_temp)

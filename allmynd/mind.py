@@ -5498,8 +5498,14 @@ class AllMynd:
         last = getattr(self, "_last_witness_id", None)
         last_rev = getattr(self, "_last_revision_id", None)
         dt = getattr(self, "development_trace", None)
+        extra = ""
+        if last and last in getattr(c, "interpretations", {}):
+            it = c.interpretations[last]
+            extra = (f", last={getattr(it,'reading_type','?')}"
+                     f"/conf={float(getattr(it,'confidence',0.0)):.2f}"
+                     f"/touches={int(getattr(it,'touch_count',0))}")
         return (f"Continuity: {exps} experiences, {interps} readings, {evidence} evidence "
-                f"(last_reading={'yes' if last else 'none'}, last_revision={'yes' if last_rev else 'none'}; "
+                f"(last_reading={'yes' if last else 'none'}{extra}, last_revision={'yes' if last_rev else 'none'}; "
                 f"development_events={len(getattr(dt, 'order', [])) if dt is not None else 0})")
 
     def intentions_status(self):

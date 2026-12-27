@@ -396,6 +396,32 @@ class LiveWiringTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_common_sense_evidence_touches_witness_reading_read_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous = os.getcwd()
+            os.chdir(directory)
+            try:
+                random.seed(0); np.random.seed(0)
+                mind = AllMynd()
+                mind.generate_response("I like coding at night")
+                wid = mind._last_witness_id
+                self.assertIsNotNone(wid)
+                interp = mind.continuity.interpretations[wid]
+                before_touch = int(getattr(interp, "touch_count", 0))
+                before_conf = float(getattr(interp, "confidence", 0.0))
+                before_intentions = len(mind.intentions.order)
+                before_name = mind.self_model.name
+                res = mind.record_common_sense_evidence("coding", "supported", why="test")
+                self.assertIsNotNone(res)
+                self.assertEqual(int(getattr(interp, "touch_count", 0)), before_touch + 1)
+                self.assertGreaterEqual(float(getattr(interp, "confidence", 0.0)), before_conf)
+                self.assertTrue(any(eid in mind.continuity.evidence for eid in (interp.based_on or [])))
+                # read-only: no identity/intention drift
+                self.assertEqual(len(mind.intentions.order), before_intentions)
+                self.assertEqual(mind.self_model.name, before_name)
+            finally:
+                os.chdir(previous)
+
 
 if __name__ == "__main__":
     unittest.main()

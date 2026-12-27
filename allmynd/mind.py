@@ -5113,6 +5113,15 @@ class AllMynd:
                 )
                 if evid_id not in interp.based_on:
                     interp.based_on.append(evid_id)
+                    # Consistent with passive touches: count/nudge conservatively.
+                    try:
+                        interp.touch_count = int(getattr(interp, "touch_count", 0)) + 1
+                        ceiling = float(getattr(getattr(self, "witness", None), "confidence_ceiling", 0.85))
+                        base = float(getattr(interp, "confidence", 0.3))
+                        interp.confidence = round(min(ceiling, max(base, base + 0.01)), 3)
+                        interp.uncertainty = round(max(0.0, 1.0 - float(interp.confidence)), 3)
+                    except Exception:
+                        pass
                 self._last_witness_evidence_id = evid_id
             if dt is not None:
                 dt.record_manual(

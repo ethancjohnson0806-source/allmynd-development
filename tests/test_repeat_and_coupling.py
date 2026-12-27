@@ -59,6 +59,23 @@ class TestRepeatDampening(unittest.TestCase):
         s_fresh = m._score_candidate('bright calm bright', baseline)
         self.assertLess(s_repeat, s_fresh)
 
+    def test_score_candidate_prefers_diverse_over_stutter(self):
+        m = AllMynd.__new__(AllMynd)
+        DIMN = 128
+        def vec(seed):
+            rng = np.random.default_rng(seed); v = rng.normal(0,1,DIMN).astype(np.float32); return v/(np.linalg.norm(v)+1e-9)
+        m.word_vectors = {'tender': vec(1), 'bright': vec(2), 'calm': vec(3), 'soft': vec(4)}
+        m.desire = type('D', (), {'vector': np.zeros(DIMN, dtype=np.float32)})()
+        m.moral_compass = type('M', (), {'current_heading': np.zeros(DIMN, dtype=np.float32)})()
+        m.nested_memory = type('N', (), {'get_personality': lambda self: np.zeros(DIMN, dtype=np.float32)})()
+        m.memory_archive = type('A', (), {'recall': lambda self, f, top_n=3: []})()
+        m.window = Window()
+        m.window._last_repeat = None
+        baseline = {"reflector": {"recent_words": []}}
+        stutter = m._score_candidate('tender tender tender tender', baseline)
+        diverse = m._score_candidate('tender bright calm soft', baseline)
+        self.assertLess(stutter, diverse)
+
 
 class TestFieldCoupling(unittest.TestCase):
     def test_project_uses_all_dims(self):

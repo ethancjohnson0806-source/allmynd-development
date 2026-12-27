@@ -4791,6 +4791,9 @@ class AllMynd:
                 bias += float(np.dot(self.desire.vector, vec)) * getattr(self, "DESIRE_PULL", 0.04)  # fix_desire_pull
             return bias
 
+        local_counts = Counter()
+        last_picked = [None]
+
         def pick(role, exclude=None):
             nonlocal field_state
             candidates = get_candidates_for_role(
@@ -4854,12 +4857,37 @@ class AllMynd:
                     penalty = max(0.20, 1.0 - (0.8 * rep_strength))
                     candidates = [(w, s * penalty if w == rw else s) for w, s in candidates]
 
+            # In-response diversity: penalize words already used in this reply
+            # (stronger for verbs; stronger on repeats). Keeps output from
+            # collapsing into the same token chain within one turn.
+            if local_counts:
+                adjusted = []
+                for w, s in candidates:
+                    n = local_counts.get(w, 0)
+                    if n <= 0:
+                        adjusted.append((w, s))
+                        continue
+                    if role == "verb":
+                        pen = 0.18 if n == 1 else 0.06
+                    elif role in ("noun", "adj"):
+                        pen = 0.35 if n == 1 else 0.10
+                    else:
+                        pen = 0.55 if n == 1 else 0.20
+                    if last_picked[0] == w:
+                        pen *= 0.4
+                    adjusted.append((w, s * pen))
+                # keep a floor of options
+                nonzero = [(w, s) for w, s in adjusted if s > 0.001]
+                candidates = nonzero if nonzero else adjusted
+
             scores = np.array([max(s, 0.01) for _, s in candidates])
             pick_temp = max(0.18, temp * 0.55)
             scores = scores ** (1.0 / pick_temp)
             probs = scores / scores.sum()
             idx = np.random.choice(len(candidates), p=probs)
             word = candidates[idx][0]
+            local_counts[word] = local_counts.get(word, 0) + 1
+            last_picked[0] = word
             self.reflector.observe(word)
             if role == "verb":
                 self.verb_rotation.record(word)
@@ -4901,35 +4929,88 @@ class AllMynd:
         voice_mode = meta_settings.get("voice_mode", "fluent")
         connectors = VoiceGenerators.CONNECTORS.get(voice_mode, VoiceGenerators.CONNECTORS["fluent"])
         clause_len_target = 5
-        num_clauses = max(1, target_length // clause_len_target)
+        num_clauses = max(1, min(3, (target_length + clause_len_target - 1) // clause_len_target))
         clauses = []
         words_used = 0
+        used_verbs = set()
+
+        # Grounding anchors from the input (content words the user just said),
+        # used to keep replies tracking the conversation instead of drifting.
+        input_words = [strip_punct(w) for w in str(user_input).lower().split()]
+        _rep = getattr(getattr(self, "window", None), "_last_repeat", None)
+        _rw = (_rep or {}).get("word")
+        _rstr = 0.0
+        try:
+            _rstr = float(self.window.repeat_strength())
+        except Exception:
+            _k = int((_rep or {}).get("k", 0) or 0)
+            _rstr = 0.0 if _k < REP_DAMPEN_START else min(1.0, (_k - 2) / 4.0)
+        anchor_words = []
+        seen_anchor = set()
+        for w in input_words:
+            if (len(w) > 2 and w not in seen_anchor
+                    and w not in STRUCTURAL_WORDS and w not in FUNCTION_WORDS
+                    and w not in BAD_WORDS and w not in GENERIC_WORDS
+                    and self.is_valid_vocabulary_word(w)):
+                if _rw and w == _rw and _rstr >= 0.5:
+                    continue
+                anchor_words.append(w); seen_anchor.add(w)
+        anchor_words = anchor_words[:4]
 
         for clause_i in range(num_clauses):
             if words_used >= target_length:
                 break
             subject = self._choose_subject(field_state)
+            # Occasionally ground subject in a real input anchor (not pronoun soup).
+            if anchor_words and random.random() < 0.22 and clause_i > 0:
+                cand_subj = random.choice(anchor_words)
+                if cand_subj not in used_verbs and local_counts.get(cand_subj, 0) == 0:
+                    subject = cand_subj
             subject_vec_t = self.word_vectors_ternary.get(subject.lower())
             if subject_vec_t is None:
                 subject_vec_t = _embed_word_vector_ternary(subject.lower())
             self.efference_copy.record_word(subject_vec_t)
-            verb = pick("verb")
+
+            verb = pick("verb", exclude=used_verbs)
+            if verb is None:
+                verb = pick("verb")
             if verb is None:
                 break
-
             verb = COPULA_MAP.get(subject, {}).get(verb, verb)
+            used_verbs.add(verb.lower())
+
             clause_words = [subject, verb]
             used = {subject.lower(), verb.lower()}
 
-            if clause_i == 0 and echo_word and echo_word not in used:
+            # place echo anchor early (tracks conversation) but don't force same slot every time
+            if echo_word and echo_word not in used and (clause_i == 0 or (clause_i == 1 and random.random() < 0.5)):
                 clause_words.append(echo_word)
                 used.add(echo_word)
+            # sprinkle one input anchor into a later clause for grounding
+            if clause_i > 0 and anchor_words and random.random() < 0.35:
+                aw = random.choice(anchor_words)
+                if aw not in used and local_counts.get(aw, 0) == 0:
+                    clause_words.append(aw)
+                    used.add(aw)
 
-            n_content = random.randint(1, 3)
+            n_content = random.randint(1, 2)
+            # keep clauses tighter when we already have several, to avoid run-ons
+            if clause_i >= 2:
+                n_content = 1
             for _ in range(n_content):
                 if words_used + len(clause_words) >= target_length:
                     break
-                nxt = pick("noun", exclude=used) if random.random() < 0.7 else pick("adj", exclude=used)
+                # vary role mix a bit (less noun-only drift, still noun-leaning)
+                role_pick = "noun" if random.random() < 0.62 else "adj"
+                exclude = set(used)
+                # also exclude immediate last word to avoid stutter
+                if clause_words:
+                    exclude.add(clause_words[-1].lower())
+                nxt = pick(role_pick, exclude=exclude)
+                if nxt is None:
+                    nxt = pick("adj" if role_pick == "noun" else "noun", exclude=exclude)
+                if nxt is None:
+                    nxt = pick(role_pick, exclude=used)
                 if nxt is None:
                     continue
                 clause_words.append(nxt)
@@ -4939,15 +5020,27 @@ class AllMynd:
             words_used += len(clause_words)
 
         if not clauses:
+            # honest fallback: echo the anchor or a short grounded fragment
+            if echo_word:
+                return (echo_word[0].upper() + echo_word[1:] + ".") if echo_word else "..."
             return "..."
 
         sentence_parts = []
         for i, clause in enumerate(clauses):
             sentence_parts.append(clause)
             if i < len(clauses) - 1:
-                sentence_parts.append(random.choice(connectors))
+                conn = random.choice(connectors)
+                # avoid repeating the same connector back-to-back
+                if sentence_parts and len(sentence_parts) >= 2 and sentence_parts[-2] == conn:
+                    alt = [c for c in connectors if c != conn]
+                    conn = random.choice(alt) if alt else conn
+                sentence_parts.append(conn)
         text = " ".join(sentence_parts)
+        # light punctuation: end with question mark only if user asked
         text = text[0].upper() + text[1:] if text else text
+        if text and text[-1] not in ".!?":
+            asked = "?" in str(user_input)
+            text = text + ("?" if asked else ".")
         return text
 
     # ─── #19: response-level candidates (fix_response_candidates.py) ───
@@ -5037,6 +5130,17 @@ class AllMynd:
             if rw and rep_strength > 0.0 and rw in words:
                 share = sum(1 for w in words if w == rw) / len(words)
                 score -= rep_strength * (0.08 + 0.20 * share)
+        # Within-response coherence/diversity (lightweight, no semantics claim):
+        # prefer some variety and fewer immediate self-repetitions.
+        if words:
+            uniq = len(set(words)) / len(words)
+            score += (uniq - 0.55) * 0.10
+            repeats = sum(1 for i in range(1, len(words)) if words[i] == words[i-1])
+            score -= repeats * 0.03
+            # penalize verb-heavy template soup a bit
+            verb_hits = sum(1 for w in words if w in VERB_WORDS)
+            if len(words) >= 6 and verb_hits >= max(3, len(words) // 3):
+                score -= 0.02
         return score
 
     def _choose_subject(self, field_state):

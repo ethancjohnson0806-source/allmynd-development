@@ -1093,6 +1093,7 @@ class PhysicsField:
 
 REP_WINDOW = 8     # fix_truthful_circling: look at the last 8 real replies
 REP_MIN_COUNT = 6  # circling = ONE word is in at least 6 of them
+REP_DAMPEN_START = 3  # start dampening earlier (real logs show k=3-5 loops)
 
 
 class Window:
@@ -1149,6 +1150,15 @@ class Window:
             return
         word = max(counts, key=lambda w: (counts[w], w))
         self._last_repeat = {"word": word, "k": counts[word], "of": n}
+
+    def repeat_strength(self):
+        """0..1 strength of the current dominant repeat (for proportional dampening)."""
+        r = self._last_repeat or {}
+        k = int(r.get("k", 0) or 0)
+        if k < REP_DAMPEN_START:
+            return 0.0
+        span = max(1, (REP_MIN_COUNT - REP_DAMPEN_START))
+        return min(1.0, max(0.0, (k - REP_DAMPEN_START + 1) / float(span + 1)))
 
     def is_repeating(self):
         r = self._last_repeat
@@ -4120,13 +4130,25 @@ class AllMynd:
 
             # Echo anchor: the strongest content word of THIS input, computed
             # from the pure input field before memory has a chance to blur it.
+            # If that word is already dominating recent replies, skip anchoring
+            # on it so echo doesn't reinforce a live loop.
             self._pending_echo = None
             if user_words:
+                _rep = getattr(getattr(self, "window", None), "_last_repeat", None)
+                _rw = (_rep or {}).get("word")
+                _rstr = 0.0
+                try:
+                    _rstr = float(self.window.repeat_strength())
+                except Exception:
+                    _k = int((_rep or {}).get("k", 0) or 0)
+                    _rstr = 0.0 if _k < REP_DAMPEN_START else min(1.0, (_k - 2) / 4.0)
                 best_w, best_s = None, 0.30
                 for _w, _vec in self.word_vectors.items():
                     if len(_w) < 2 or _w in BAD_WORDS or _w in user_words:
                         continue
                     if _w in VERB_WORDS or _w in STRUCTURAL_WORDS or _w in FUNCTION_WORDS or _w in GENERIC_WORDS:
+                        continue
+                    if _rw and _w == _rw and _rstr >= 0.5:
                         continue
                     _sim = float(initial_field @ _vec)
                     if _sim > best_s:
@@ -4814,13 +4836,23 @@ class AllMynd:
                     for w, s in candidates
                 ]
 
-            # Mild cross-turn dampening: if Window says one content word is
-            # dominating recent replies, reduce its chance so replies vary.
+            # Cross-turn dampening: if one content word dominates recent
+            # replies, reduce its chance proportionally (earlier/lighter than
+            # the circling threshold). Real-log fix: k=3-5 loops were below the
+            # old hard gate. This dampens; it never erases the word.
             rep = getattr(self.window, "_last_repeat", None)
-            if rep and rep.get("k", 0) >= REP_MIN_COUNT:
+            rep_strength = 0.0
+            try:
+                rep_strength = float(self.window.repeat_strength())
+            except Exception:
+                k = int((rep or {}).get("k", 0) or 0)
+                rep_strength = 0.0 if k < REP_DAMPEN_START else min(1.0, (k - 2) / 4.0)
+            if rep and rep_strength > 0.0:
                 rw = rep.get("word")
                 if rw:
-                    candidates = [(w, s * 0.25 if w == rw else s) for w, s in candidates]
+                    # strength 0.5 (k==3) -> *0.65 ; strength 1.0 (k>=6) -> *0.20
+                    penalty = max(0.20, 1.0 - (0.8 * rep_strength))
+                    candidates = [(w, s * penalty if w == rw else s) for w, s in candidates]
 
             scores = np.array([max(s, 0.01) for _, s in candidates])
             pick_temp = max(0.18, temp * 0.55)
@@ -4992,15 +5024,41 @@ class AllMynd:
         recent = set(baseline["reflector"]["recent_words"])
         fresh = 1.0 - sum(1 for w in words if w in recent) / len(words)
 
-        return (desire + heading + personality + memory + fresh) / 5.0
+        score = (desire + heading + personality + memory + fresh) / 5.0
+        # Penalize candidates that keep the currently-dominant repeated word.
+        rep = getattr(getattr(self, "window", None), "_last_repeat", None)
+        if rep:
+            try:
+                rep_strength = float(self.window.repeat_strength())
+            except Exception:
+                k = int((rep or {}).get("k", 0) or 0)
+                rep_strength = 0.0 if k < REP_DAMPEN_START else min(1.0, (k - 2) / 4.0)
+            rw = (rep or {}).get("word")
+            if rw and rep_strength > 0.0 and rw in words:
+                share = sum(1 for w in words if w == rw) / len(words)
+                score -= rep_strength * (0.08 + 0.20 * share)
+        return score
 
     def _choose_subject(self, field_state):
         affinity = self.speaker_regions.get_self_affinity(field_state)
         if affinity > 0.05:
-            return "I"
+            subj = "I"
         elif affinity < -0.05:
-            return "you"
-        return random.choice(["I", "you"])
+            subj = "you"
+        else:
+            subj = random.choice(["I", "you"])
+        # If "I ..." keeps leading a loop, occasionally flip perspective.
+        rep = getattr(getattr(self, "window", None), "_last_repeat", None)
+        if subj == "I" and rep:
+            try:
+                rstr = float(self.window.repeat_strength())
+            except Exception:
+                k = int((rep or {}).get("k", 0) or 0)
+                rstr = 0.0 if k < REP_DAMPEN_START else min(1.0, (k - 2) / 4.0)
+            if rstr >= 0.5 and (rep or {}).get("word") not in (None, "i", "you"):
+                if random.random() < (0.35 * rstr):
+                    subj = "you"
+        return subj
 
     def _calculate_target_length(self, user_input):
         words = user_input.lower().split()
@@ -5504,9 +5562,28 @@ class AllMynd:
             extra = (f", last={getattr(it,'reading_type','?')}"
                      f"/conf={float(getattr(it,'confidence',0.0)):.2f}"
                      f"/touches={int(getattr(it,'touch_count',0))}")
+        # read-only Common Sense evidence count (visible, not a behavior claim)
+        cs_n = 0
+        try:
+            evs = getattr(c, "evidence", {}) or {}
+            cs_n = sum(1 for e in evs.values()
+                       if isinstance(getattr(e, "text", None), str) and e.text.startswith("Common Sense (read-only):"))
+        except Exception:
+            cs_n = 0
+        # repeat signal (what dampener sees)
+        rep_s = ""
+        try:
+            rep = getattr(getattr(self, "window", None), "_last_repeat", None)
+            if rep and rep.get("word"):
+                k, n = int(rep.get("k", 0) or 0), int(rep.get("of", 0) or 0)
+                rstr = float(self.window.repeat_strength()) if hasattr(self.window, "repeat_strength") else 0.0
+                rep_s = f", repeat='{rep.get('word')}' {k}/{n} dampen={rstr:.2f}"
+        except Exception:
+            rep_s = ""
         return (f"Continuity: {exps} experiences, {interps} readings, {evidence} evidence "
                 f"(last_reading={'yes' if last else 'none'}{extra}, last_revision={'yes' if last_rev else 'none'}; "
-                f"development_events={len(getattr(dt, 'order', [])) if dt is not None else 0})")
+                f"development_events={len(getattr(dt, 'order', [])) if dt is not None else 0}, "
+                f"common_sense_evidence={cs_n}{rep_s})")
 
     def intentions_status(self):
         led = getattr(self, "intentions", None)

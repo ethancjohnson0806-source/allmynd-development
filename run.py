@@ -20,6 +20,29 @@ SAVE_PATH = "allmynd_v1.json"
 # Autosave at most this often (seconds) while talking; 0 = after every turn.
 AUTOSAVE_SECONDS = float(os.environ.get("ALLMYND_AUTOSAVE_SECONDS", "180"))
 
+
+def _session_stamp():
+    """Visible local wall-clock timestamp for session start/end markers.
+
+    Wall clock is used because the user wants an actual date/time, not a
+    monotonic count. Duration uses monotonic time separately so clock jumps
+    on the phone cannot distort it.
+    """
+    try:
+        return time.strftime("%Y-%m-%d %H:%M:%S %z")
+    except (OSError, ValueError):
+        return "time unavailable"
+
+
+def _format_elapsed(seconds):
+    """Human-readable elapsed time from a monotonic delta."""
+    seconds = max(0, int(seconds))
+    mins, secs = divmod(seconds, 60)
+    hours, mins = divmod(mins, 60)
+    if hours:
+        return f"{hours}h {mins:02d}m {secs:02d}s"
+    return f"{mins}m {secs:02d}s"
+
 SLASH_COMMANDS = {
     "status": lambda m: print(m.status()),
     "save":   lambda m: m.save(SAVE_PATH),
@@ -590,6 +613,7 @@ def print_banner():
     print("=" * 50)
     print("  ALL MY'ND — The mind that runs")
     print("  It runs, it leaves marks, and it runs again.")
+    print(f"  Session start: {_session_stamp()}")
     print("=" * 50)
     print()
 
@@ -659,7 +683,8 @@ def main():
     print()
     print_commands()
 
-    _last_save = time.monotonic()  # monotonic: immune to the phone's date being changed
+    _session_started = time.monotonic()  # monotonic: immune to the phone's date being changed
+    _last_save = _session_started
     try:
         while True:
             try:
@@ -699,6 +724,9 @@ def main():
         except Exception as e2:
             print(f"Emergency save failed: {e2}")
         raise
+    finally:
+        # Covers /quit, /exit, EOF, Ctrl-C, and error exits alike.
+        print(f"  Session end: {_session_stamp()} (elapsed {_format_elapsed(time.monotonic() - _session_started)})")
 
 if __name__ == "__main__":
     main()

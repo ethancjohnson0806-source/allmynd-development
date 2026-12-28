@@ -1217,6 +1217,8 @@ GENERIC_WORDS = {
     "story", "room", "tree", "hand", "face", "moment", "heart", "ground",
     "light", "air", "day", "night", "word", "place", "thing", "kind",
     "people", "eye", "name",
+    # vague fillers seen in live smoke/logs; keep replies concrete when possible
+    "something", "anything", "someone", "somewhere", "everything", "nothing",
 }
 
 # ─── SEED VOCABULARY ──────────────────────────────────────────────────
@@ -4855,6 +4857,13 @@ class AllMynd:
                 if rw:
                     # strength 0.5 (k==3) -> *0.65 ; strength 1.0 (k>=6) -> *0.20
                     penalty = max(0.20, 1.0 - (0.8 * rep_strength))
+                    # if this reply already used the dominant word, damp harder
+                    # (still not erased) so one loop word can't fill a whole reply.
+                    used_n = local_counts.get(rw, 0)
+                    if used_n >= 2:
+                        penalty = min(penalty, 0.05)
+                    elif used_n >= 1:
+                        penalty = min(penalty, 0.12)
                     candidates = [(w, s * penalty if w == rw else s) for w, s in candidates]
 
             # In-response diversity: penalize words already used in this reply

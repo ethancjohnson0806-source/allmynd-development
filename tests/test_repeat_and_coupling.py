@@ -126,3 +126,30 @@ class TestFieldCoupling(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+    def test_window_persists_recent_replies_and_refreshes_early(self):
+        w = Window()
+        for _ in range(3):
+            w.observe_reply('thinking about flower water')
+        # should detect before full REP_WINDOW=8
+        self.assertIsNotNone(w._last_repeat)
+        self.assertEqual(w._last_repeat['word'], 'thinking')
+        self.assertGreaterEqual(w._last_repeat['k'], REP_DAMPEN_START)
+        d = w.to_dict()
+        w2 = Window()
+        w2.from_dict(d)
+        self.assertEqual(len(w2.recent_replies), 3)
+        self.assertIsNotNone(w2._last_repeat)
+        self.assertEqual(w2._last_repeat['word'], 'thinking')
+
+    def test_recent_word_penalty_is_mild_and_selective(self):
+        w = Window()
+        for _ in range(6):
+            w.observe_reply('thinking about flower water')
+        p_thinking = w.recent_word_penalty('thinking')
+        p_rare = w.recent_word_penalty('unusual')
+        p_func = w.recent_word_penalty('and')
+        self.assertLess(p_thinking, 1.0)
+        self.assertGreaterEqual(p_thinking, 0.40)
+        self.assertEqual(p_rare, 1.0)
+        self.assertEqual(p_func, 1.0)

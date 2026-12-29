@@ -1115,11 +1115,19 @@ class Window:
     def to_dict(self):
         return {
             "observations": list(self.observations),
+            # Persist the rolling reply window so a restart doesn't make the
+            # dampener blind for its first REP_WINDOW turns.
+            "recent_replies": [sorted(s) for s in self.recent_replies],
         }
 
     def from_dict(self, data):
         for o in data.get("observations", []):
             self.observations.append(o)
+        for words in data.get("recent_replies", []):
+            if isinstance(words, (list, tuple)):
+                cleaned = {str(w) for w in words} - STRUCTURAL_WORDS - FUNCTION_WORDS
+                self.recent_replies.append(cleaned)
+        self._refresh_repeat()
 
     def observe_stance(self, stance):
         self.recent_stances.append(stance)
@@ -1133,23 +1141,52 @@ class Window:
         toks = ["".join(ch for ch in w if ch.isalpha()) for w in str(text).lower().split()]
         return {t for t in toks if len(t) > 2 and _LAB.get(t) != "FUNC"}
 
-    def observe_reply(self, text):
-        """fix_truthful_circling: remember this reply's content words and find
-        the word that turns up in the most of the last few replies."""
-        self.recent_replies.append(self._content_words(text))
-        n = len(self.recent_replies)
-        if n < REP_WINDOW:
-            self._last_repeat = None
-            return
+    def recent_frequencies(self):
+        """Content-word counts over the rolling reply window."""
         counts = {}
         for st in self.recent_replies:
             for w in st:
                 counts[w] = counts.get(w, 0) + 1
+        return counts
+
+    def _refresh_repeat(self):
+        """Recompute the dominant recent content word once enough replies
+        have accumulated. Old code waited for a full REP_WINDOW=8, leaving
+        short/restarted sessions with no dampening at all."""
+        n = len(self.recent_replies)
+        if n < REP_DAMPEN_START:
+            self._last_repeat = None
+            return
+        counts = self.recent_frequencies()
         if not counts:
             self._last_repeat = None
             return
         word = max(counts, key=lambda w: (counts[w], w))
         self._last_repeat = {"word": word, "k": counts[word], "of": n}
+
+    def observe_reply(self, text):
+        """fix_truthful_circling: remember this reply's content words and find
+        the word that turns up in the most of the last few replies."""
+        words = self._content_words(text)
+        # Structural/function words are the grammar of any sentence, never
+        # evidence of a content loop.
+        self.recent_replies.append(words - STRUCTURAL_WORDS - FUNCTION_WORDS)
+        self._refresh_repeat()
+
+    def recent_word_penalty(self, word):
+        """Mild proportional dampening for *any* content word that keeps
+        recurring across replies, not just the single dominant loop word.
+        Returns 1.0 for structural/function words or low-frequency words;
+        always stays above 0.40 (dampen, never erase)."""
+        w = str(word).lower().strip()
+        n = len(self.recent_replies)
+        if n < REP_DAMPEN_START or not w or w in STRUCTURAL_WORDS or w in FUNCTION_WORDS:
+            return 1.0
+        count = self.recent_frequencies().get(w, 0)
+        share = count / float(n)
+        if count < 2 or share < 0.25:
+            return 1.0
+        return max(0.40, 1.0 - 1.2 * share)
 
     def repeat_strength(self):
         """0..1 strength of the current dominant repeat (for proportional dampening)."""
@@ -4865,6 +4902,18 @@ class AllMynd:
                     elif used_n >= 1:
                         penalty = min(penalty, 0.12)
                     candidates = [(w, s * penalty if w == rw else s) for w, s in candidates]
+
+            # Broader cross-turn pressure: several semi-dominant content words
+            # (e.g. "thinking", "tending", "flower" in real logs) can cycle
+            # even when no single word hits the circling threshold. Dampen any
+            # recurring content word proportionally; never erase it.
+            try:
+                candidates = [
+                    (w, s * float(self.window.recent_word_penalty(w)))
+                    for w, s in candidates
+                ]
+            except Exception:
+                pass
 
             # In-response diversity: penalize words already used in this reply
             # (stronger for verbs; stronger on repeats). Keeps output from

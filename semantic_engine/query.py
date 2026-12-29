@@ -74,6 +74,12 @@ FUNCTION_WORDS = {
     "through", "between", "against", "without", "within", "beyond", "around",
     "before", "after", "during", "off", "across", "along", "behind", "below",
     "beneath", "inside", "outside", "among",
+    # Connectors / wh-words observed acting as fake content in real logs
+    # (e.g. "I take why fish...", "while" showing up as a repeat word).
+    "while", "when", "whenever", "although", "though", "unless", "until",
+    "since", "whether", "where", "wherever", "why", "how", "who", "whom",
+    "whose", "which", "whichever", "however", "therefore", "meanwhile",
+    "instead",
 }
 
 BAD_WORDS = {"die", "death", "kill", "hate", "ugly", "evil", "pain", "hurt", "damn"}

@@ -76,6 +76,30 @@ class TestRepeatDampening(unittest.TestCase):
         diverse = m._score_candidate('tender bright calm soft', baseline)
         self.assertLess(stutter, diverse)
 
+    def test_score_candidate_gives_modest_input_grounding_preference(self):
+        """Input-leverage wave: prefer candidates aligned with this turn's
+        input field/content words, without requiring those attributes."""
+        m = AllMynd.__new__(AllMynd)
+        DIMN = 128
+        def vec(seed):
+            rng = np.random.default_rng(seed); v = rng.normal(0,1,DIMN).astype(np.float32)
+            return v/(np.linalg.norm(v)+1e-9)
+        m.word_vectors = {'tender': vec(1), 'bright': vec(2), 'calm': vec(3), 'soft': vec(4)}
+        m.desire = type('D', (), {'vector': np.zeros(DIMN, dtype=np.float32)})()
+        m.moral_compass = type('M', (), {'current_heading': np.zeros(DIMN, dtype=np.float32)})()
+        m.nested_memory = type('N', (), {'get_personality': lambda self: np.zeros(DIMN, dtype=np.float32)})()
+        m.memory_archive = type('A', (), {'recall': lambda self, f, top_n=3: []})()
+        m.window = Window()
+        m.window._last_repeat = None
+        baseline = {"reflector": {"recent_words": []}}
+        plain = m._score_candidate('tender bright calm soft', baseline)
+        m._last_input_field = m.word_vectors['tender']
+        m._last_input_words = ['tender', 'bright']
+        grounded = m._score_candidate('tender bright calm soft', baseline)
+        self.assertGreater(grounded, plain)
+        # Bounded so grounding cannot overwhelm the other signals.
+        self.assertLess(grounded - plain, 0.25)
+
 
 class TestFieldCoupling(unittest.TestCase):
     def test_project_uses_all_dims(self):

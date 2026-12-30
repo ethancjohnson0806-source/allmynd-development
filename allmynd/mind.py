@@ -4062,6 +4062,8 @@ class AllMynd:
         _dev_evidence_id = None
         _dev_revision_id = None
         self._last_candidate_scores = None  # fix_log_window: no stale scores
+        self._last_input_field = None  # input-leverage wave: per-turn prompt anchor
+        self._last_input_words = []
         self._turn_t0 = time.time()  # fix_self_awareness
         self._fm_last = None  # fix_noise_meter
         if not autonomous:
@@ -4124,6 +4126,10 @@ class AllMynd:
             initial_field = _normalize_field(initial_field)
             for word in user_words:
                 initial_field = self.scaffold.apply(initial_field, word)
+            self._last_input_field = initial_field.copy()
+            self._last_input_words = [w for w in user_words
+                                      if w and w not in STRUCTURAL_WORDS and w not in FUNCTION_WORDS
+                                      and w not in GENERIC_WORDS and self.is_valid_vocabulary_word(w)]
 
             # ─── Entanglement memory (#17): co-occurring content words
             # this turn get bound as Bell pairs (fresh slot per pair, so
@@ -4404,7 +4410,11 @@ class AllMynd:
             )
             # Keep every settle step anchored to the input field so the
             # pause converges on what was said instead of wandering.
-            fs = _normalize_field(fs * 0.4 + initial_field * 0.6)
+            # Input-leverage wave (measured 2026-12-29): 0.4/0.6 let shared
+            # baseline/memory momentum wash out prompt differences (settled
+            # cross-prompt cos 0.963 ~= same-prompt RNG noise 0.969), so give
+            # the current input a stronger anchor without erasing memory.
+            fs = _normalize_field(fs * 0.30 + initial_field * 0.70)
             return fs
 
         settled_field = self.the_pause.settle(
@@ -4416,8 +4426,12 @@ class AllMynd:
         )
 
         # Anchor the settle back to the input field: the pause may breathe,
-        # but the reply must still track what was actually said.
-        settled_field = _normalize_field(settled_field * 0.4 + field_state * 0.6)
+        # but the reply must still track what was actually said. An explicit
+        # initial_field term keeps prompt-specific direction present after the
+        # memory/quantum mix, while field_state still carries continuity.
+        settled_field = _normalize_field(
+            settled_field * 0.30 + field_state * 0.35 + initial_field * 0.35
+        )
 
         self._last_final_field = settled_field.copy()
 
@@ -5176,6 +5190,19 @@ class AllMynd:
         fresh = 1.0 - sum(1 for w in words if w in recent) / len(words)
 
         score = (desire + heading + personality + memory + fresh) / 5.0
+        # Input-leverage wave (measured 2026-12-29): candidate winner margin
+        # was only 0.0078 on average, so near-tied templates won by default.
+        # Give a modest, bounded preference for candidates aligned with THIS
+        # turn's input field/content words. Not a comprehension claim: just a
+        # lexical/field grounding signal. Optional attribute so unit tests
+        # using a minimal stub are unaffected.
+        input_field = getattr(self, "_last_input_field", None)
+        if input_field is not None and np.linalg.norm(input_field) > 1e-8:
+            score += 0.12 * _cos(field, input_field)
+            input_words = set(getattr(self, "_last_input_words", []) or ())
+            if input_words:
+                hits = len(set(words) & input_words) / len(input_words)
+                score += 0.06 * min(1.0, hits)
         # Penalize candidates that keep the currently-dominant repeated word.
         rep = getattr(getattr(self, "window", None), "_last_repeat", None)
         if rep:

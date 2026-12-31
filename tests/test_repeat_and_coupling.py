@@ -100,6 +100,26 @@ class TestRepeatDampening(unittest.TestCase):
         # Bounded so grounding cannot overwhelm the other signals.
         self.assertLess(grounded - plain, 0.25)
 
+    def test_score_candidate_penalizes_connector_pronoun_chains(self):
+        """Template-break wave: prefer less connector/pronoun-chain soup."""
+        m = AllMynd.__new__(AllMynd)
+        DIMN = 128
+        def vec(seed):
+            rng = np.random.default_rng(seed); v = rng.normal(0,1,DIMN).astype(np.float32)
+            return v/(np.linalg.norm(v)+1e-9)
+        words = ['tender', 'bright', 'calm', 'soft', 'warm', 'fish', 'pond', 'tail']
+        m.word_vectors = {w: vec(i + 1) for i, w in enumerate(words)}
+        m.desire = type('D', (), {'vector': np.zeros(DIMN, dtype=np.float32)})()
+        m.moral_compass = type('M', (), {'current_heading': np.zeros(DIMN, dtype=np.float32)})()
+        m.nested_memory = type('N', (), {'get_personality': lambda self: np.zeros(DIMN, dtype=np.float32)})()
+        m.memory_archive = type('A', (), {'recall': lambda self, f, top_n=3: []})()
+        m.window = Window()
+        m.window._last_repeat = None
+        baseline = {"reflector": {"recent_words": []}}
+        chained = 'I make tender bright so you have calm soft but I open warm fish.'
+        stopped = 'Tender bright calm. you have soft warm fish pond tail.'
+        self.assertLess(m._score_candidate(chained, baseline), m._score_candidate(stopped, baseline))
+
 
 class TestFieldCoupling(unittest.TestCase):
     def test_project_uses_all_dims(self):

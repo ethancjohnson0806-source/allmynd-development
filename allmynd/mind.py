@@ -5029,51 +5029,112 @@ class AllMynd:
                 anchor_words.append(w); seen_anchor.add(w)
         anchor_words = anchor_words[:4]
 
+        prev_frame = None
+
+        def note_direct(w):
+            """Count words placed without pick() (subjects, anchors, echo) so
+            in-response diversity and cross-clause exclusion see them too."""
+            key = w.lower()
+            local_counts[key] = local_counts.get(key, 0) + 1
+            return key
         for clause_i in range(num_clauses):
             if words_used >= target_length:
                 break
             subject = self._choose_subject(field_state)
             # Occasionally ground subject in a real input anchor (not pronoun soup).
-            if anchor_words and random.random() < 0.22 and clause_i > 0:
+            if anchor_words and random.random() < 0.30:
                 cand_subj = random.choice(anchor_words)
                 if cand_subj not in used_verbs and local_counts.get(cand_subj, 0) == 0:
                     subject = cand_subj
+
+            # Vary clause shape so output doesn't lock into "I/You verb ..." soup.
+            # Anchor-led clauses are occasional only; mostly SV/fragment.
+            choices = ["sv", "fragment", "fragment", "anchor_verb"]
+            if prev_frame and len(set(choices)) > 1 and prev_frame != "fragment" and random.random() < 0.75:
+                choices = [c for c in choices if c != prev_frame]
+            if not anchor_words:
+                choices = [c for c in choices if c != "anchor_verb"] or ["sv"]
+            frame = random.choice(choices)
+            prev_frame = frame
+
             subject_vec_t = self.word_vectors_ternary.get(subject.lower())
             if subject_vec_t is None:
                 subject_vec_t = _embed_word_vector_ternary(subject.lower())
             self.efference_copy.record_word(subject_vec_t)
 
-            verb = pick("verb", exclude=used_verbs)
-            if verb is None:
-                verb = pick("verb")
-            if verb is None:
-                break
-            verb = COPULA_MAP.get(subject, {}).get(verb, verb)
-            used_verbs.add(verb.lower())
+            clause_words = []
+            used = set()
+            if frame in ("sv", "anchor_verb"):
+                verb = pick("verb", exclude=used_verbs)
+                if verb is None:
+                    verb = pick("verb")
+                if verb is None:
+                    if not anchor_words:
+                        break
+                    frame = "fragment"
+                else:
+                    verb = COPULA_MAP.get(subject, {}).get(verb, verb)
+                    used_verbs.add(verb.lower())
+                    if frame == "anchor_verb" and anchor_words:
+                        fresh_anchors = [aw for aw in anchor_words
+                                         if local_counts.get(aw, 0) == 0 and aw.lower() != verb.lower()]
+                        if not fresh_anchors:
+                            frame = "sv"
+                            clause_words = [subject, verb]
+                            used = {note_direct(subject), verb.lower()}
+                        else:
+                            lead = random.choice(fresh_anchors)
+                            clause_words = [lead, verb]
+                            used = {note_direct(lead), verb.lower()}
+                    else:
+                        clause_words = [subject, verb]
+                        used = {note_direct(subject), verb.lower()}
 
-            clause_words = [subject, verb]
-            used = {subject.lower(), verb.lower()}
+            if frame == "fragment":
+                # A short grounded fragment: anchor/content words without forcing
+                # the pronoun-verb-pronoun template every clause.
+                frag = []
+                for aw in anchor_words:
+                    if aw not in used and local_counts.get(aw, 0) == 0:
+                        frag.append(aw); used.add(note_direct(aw))
+                    if len(frag) >= 2:
+                        break
+                while len(frag) < 2:
+                    role_pick = "noun" if random.random() < 0.58 else "adj"
+                    nxt = pick(role_pick, exclude=used)
+                    if nxt is None:
+                        nxt = pick("adj" if role_pick == "noun" else "noun", exclude=used)
+                    if nxt is None:
+                        break
+                    frag.append(nxt); used.add(nxt.lower())
+                if not frag and echo_word and local_counts.get(echo_word, 0) == 0:
+                    frag = [echo_word]; used.add(note_direct(echo_word))
+                clause_words = frag
+                if not clause_words:
+                    break
 
             # place echo anchor early (tracks conversation) but don't force same slot every time
-            if echo_word and echo_word not in used and (clause_i == 0 or (clause_i == 1 and random.random() < 0.5)):
-                clause_words.append(echo_word)
-                used.add(echo_word)
-            # sprinkle one input anchor into a later clause for grounding
-            if clause_i > 0 and anchor_words and random.random() < 0.35:
-                aw = random.choice(anchor_words)
-                if aw not in used and local_counts.get(aw, 0) == 0:
+            if echo_word and echo_word not in used and local_counts.get(echo_word, 0) == 0 and (clause_i == 0 or random.random() < 0.35):
+                insert_at = min(2, len(clause_words))
+                clause_words.insert(insert_at, echo_word)
+                used.add(note_direct(echo_word))
+            # sprinkle one input anchor for grounding (less repetitive position)
+            if anchor_words and random.random() < 0.35:
+                fresh_anchors = [aw for aw in anchor_words if local_counts.get(aw, 0) == 0]
+                if fresh_anchors:
+                    aw = random.choice(fresh_anchors)
                     clause_words.append(aw)
-                    used.add(aw)
+                    used.add(note_direct(aw))
 
             n_content = random.randint(1, 2)
             # keep clauses tighter when we already have several, to avoid run-ons
-            if clause_i >= 2:
+            if clause_i >= 2 or frame == "fragment":
                 n_content = 1
             for _ in range(n_content):
                 if words_used + len(clause_words) >= target_length:
                     break
                 # vary role mix a bit (less noun-only drift, still noun-leaning)
-                role_pick = "noun" if random.random() < 0.62 else "adj"
+                role_pick = "noun" if random.random() < 0.60 else "adj"
                 exclude = set(used)
                 # also exclude immediate last word to avoid stutter
                 if clause_words:
@@ -5097,17 +5158,24 @@ class AllMynd:
                 return (echo_word[0].upper() + echo_word[1:] + ".") if echo_word else "..."
             return "..."
 
-        sentence_parts = []
+        text = ""
+        last_conn = None
         for i, clause in enumerate(clauses):
-            sentence_parts.append(clause)
+            text += clause
             if i < len(clauses) - 1:
-                conn = random.choice(connectors)
-                # avoid repeating the same connector back-to-back
-                if sentence_parts and len(sentence_parts) >= 2 and sentence_parts[-2] == conn:
-                    alt = [c for c in connectors if c != conn]
-                    conn = random.choice(alt) if alt else conn
-                sentence_parts.append(conn)
-        text = " ".join(sentence_parts)
+                # Break some clause boundaries with a full stop instead of
+                # chaining every clause with a connector (measured connector
+                # soup in real logs). Keeps grounding, cuts run-on chains.
+                if random.random() < 0.35:
+                    text += ". "
+                    last_conn = None
+                else:
+                    conn = random.choice(connectors)
+                    if last_conn == conn:
+                        alt = [c for c in connectors if c != conn]
+                        conn = random.choice(alt) if alt else conn
+                    text += " " + conn + " "
+                    last_conn = conn
         # light punctuation: end with question mark only if user asked
         text = text[0].upper() + text[1:] if text else text
         if text and text[-1] not in ".!?":
@@ -5203,6 +5271,19 @@ class AllMynd:
             if input_words:
                 hits = len(set(words) & input_words) / len(input_words)
                 score += 0.06 * min(1.0, hits)
+        # Template-soup penalty (measured 2026-12-30): outputs often chain
+        # connector clauses with repeated pronoun-led starts. Mild/bounded.
+        low = [strip_punct(w).lower() for w in str(text).split()]
+        conn_set = {"and", "so", "then", "but", "because", "while", "as", "or", "if", "when", "plus", "maybe", "perhaps", "yet"}
+        conn_hits = sum(1 for w in low if w in conn_set)
+        if conn_hits >= 2:
+            score -= 0.012 * (conn_hits - 1)
+        pronoun_starts = 1 if (low and low[0] in ("i", "you", "we", "they")) else 0
+        for i, w in enumerate(low[:-1]):
+            if w in conn_set and low[i + 1] in ("i", "you", "we", "they"):
+                pronoun_starts += 1
+        if pronoun_starts >= 2:
+            score -= 0.015 * (pronoun_starts - 1)
         # Penalize candidates that keep the currently-dominant repeated word.
         rep = getattr(getattr(self, "window", None), "_last_repeat", None)
         if rep:

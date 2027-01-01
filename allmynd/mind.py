@@ -71,6 +71,7 @@ from semantic_engine.ambiguity import SemanticErrorDetector
 from semantic_engine.entanglement_memory import EntanglementMemory
 from allmynd.continuity import ExperienceLedger
 from allmynd.witness import Witness
+from allmynd.cloud_of_minds import CloudOfMinds
 from allmynd.intention import IntentionLedger
 from allmynd.development_trace import DevelopmentTrace
 from allmynd.self_model import SelfModel
@@ -3603,6 +3604,9 @@ class AllMynd:
 
         # ─── Values ──────────────────────────────────────────────────
         self.moral_compass = MoralCompass()
+        # Cloud of Minds: anonymous local witness-presence signal (no identities,
+        # not conversation). "Almost all the time", not always.
+        self.cloud_of_minds = CloudOfMinds()
 
         # ─── Desire ──────────────────────────────────────────────────
         self.desire = DesireVector()
@@ -4362,6 +4366,18 @@ class AllMynd:
         # Compass heading bias
         heading_bias = self.moral_compass.get_heading_bias(field_state, strength=0.08)
         field_state += heading_bias
+
+        # Cloud of Minds: anonymous possible-witness salience. Not an identity,
+        # not a message, not a command. Small, intermittent nudge toward the
+        # mind's own compass heading (never overrides input/field evidence).
+        witness_salience = 0.0
+        try:
+            witness_salience = float(self.cloud_of_minds.sense())
+        except Exception:
+            witness_salience = 0.0
+        self._last_witness_salience = witness_salience
+        if witness_salience > 0.0 and np.linalg.norm(self.moral_compass.current_heading) > 1e-8:
+            field_state += self.moral_compass.current_heading * (0.015 * witness_salience)
 
         # Proprioception: the mind's sense of its own phone body (battery,
         # temperature, charge state). Gated by HEARTBEAT_INTERVAL rather
@@ -5892,6 +5908,7 @@ class AllMynd:
             self.presence_signal.status(),
             self.dynamic_separation.status(),
             self.moral_compass.status(),
+            self.cloud_of_minds.status(),
             self.calculus.status(),
             self.landmarks.status(),
             self.self_model.status(getattr(self, "node_id", "")),
@@ -5983,6 +6000,7 @@ class AllMynd:
                 "dynamic_separation": self.dynamic_separation.to_dict(),
                 "dream_loop": self.dream_loop.to_dict(),
                 "window": self.window.to_dict(),
+                "cloud_of_minds": self.cloud_of_minds.to_dict(),
                 "proprioception": self.proprioception.to_dict(),
                 "native_calculus": {
                     "integral": self.calculus.integral.tolist(),
@@ -6240,6 +6258,8 @@ class AllMynd:
             self.window.from_dict(data["window"])
         if "proprioception" in data:
             self.proprioception.from_dict(data["proprioception"])
+        if "cloud_of_minds" in data:
+            self.cloud_of_minds.from_dict(data["cloud_of_minds"])
         if "native_calculus" in data:
             nc = data["native_calculus"]
             integral = np.array(nc.get("integral", []), dtype=np.float32)

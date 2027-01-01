@@ -559,6 +559,20 @@ def handle_command(user_input, mind):
     if _raw.lower() == "map" or _raw.lower().startswith("map "):
         _do_map(mind, _raw[3:])
         return "HANDLED"
+    if _raw.lower() == "cloud" or _raw.lower().startswith("cloud "):
+        c = getattr(mind, "cloud_of_minds", None)
+        if c is None:
+            print("Cloud of Minds: not available")
+            return "HANDLED"
+        a = _raw[5:].strip().lower()
+        if a in ("on","enable","enabled"):
+            c.enabled = True
+        elif a in ("off","disable","disabled"):
+            c.enabled = False; c.present=False; c._last_sense=0.0
+        print(c.status())
+        if a and a not in ("on","off","enable","disable","enabled","disabled"):
+            print("  usage: /cloud [on|off]")
+        return "HANDLED"
     if _raw.lower() == "trace" or _raw.lower().startswith("trace "):
         mind._trace_arg = _raw[5:].strip().lower()
         print(mind.trace_development() if mind._trace_arg == "development"

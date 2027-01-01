@@ -1111,6 +1111,9 @@ class Window:
         self.observations = deque(maxlen=20)
         # fix_truthful_circling: which word does the mind keep coming back to?
         self.recent_replies = deque(maxlen=REP_WINDOW)
+        # First content word of each reply (persisted): keeps one word from
+        # becoming the default conversation opener ("Thinking ...").
+        self.recent_starters = deque(maxlen=REP_WINDOW)
         self._last_repeat = None
 
     def to_dict(self):
@@ -1119,6 +1122,7 @@ class Window:
             # Persist the rolling reply window so a restart doesn't make the
             # dampener blind for its first REP_WINDOW turns.
             "recent_replies": [sorted(s) for s in self.recent_replies],
+            "recent_starters": list(self.recent_starters),
         }
 
     def from_dict(self, data):
@@ -1128,6 +1132,8 @@ class Window:
             if isinstance(words, (list, tuple)):
                 cleaned = {str(w) for w in words} - STRUCTURAL_WORDS - FUNCTION_WORDS
                 self.recent_replies.append(cleaned)
+        for st in data.get("recent_starters", []):
+            self.recent_starters.append(str(st).lower())
         self._refresh_repeat()
 
     def observe_stance(self, stance):
@@ -1168,17 +1174,39 @@ class Window:
     def observe_reply(self, text):
         """fix_truthful_circling: remember this reply's content words and find
         the word that turns up in the most of the last few replies."""
-        words = self._content_words(text)
         # Structural/function words are the grammar of any sentence, never
         # evidence of a content loop.
-        self.recent_replies.append(words - STRUCTURAL_WORDS - FUNCTION_WORDS)
+        try:
+            from allmynd.plan import _LAB
+        except Exception:
+            _LAB = {}
+        toks = ["".join(ch for ch in w if ch.isalpha())
+                for w in str(text).lower().split()]
+        content = ({t for t in toks if len(t) > 2 and _LAB.get(t) != "FUNC"}
+                   - STRUCTURAL_WORDS - FUNCTION_WORDS)
+        self.recent_replies.append(content)
+        starter = next((t for t in toks if t in content), None)
+        if starter:
+            self.recent_starters.append(starter)
         self._refresh_repeat()
+
+    def start_penalty(self, word):
+        """Soft dampener for words that have opened too many recent replies.
+        Never erases a word; floor is 0.25."""
+        w = str(word or "").lower().strip()
+        if not w or w in STRUCTURAL_WORDS or w in FUNCTION_WORDS:
+            return 1.0
+        recent = list(self.recent_starters)[-6:]
+        count = sum(1 for st in recent if st == w)
+        if count < 2:
+            return 1.0
+        return max(0.25, 1.0 - 0.35 * count)
 
     def recent_word_penalty(self, word):
         """Mild proportional dampening for *any* content word that keeps
         recurring across replies, not just the single dominant loop word.
         Returns 1.0 for structural/function words or low-frequency words;
-        always stays above 0.40 (dampen, never erase)."""
+        floor is 0.25 (dampen, never erase)."""
         w = str(word).lower().strip()
         n = len(self.recent_replies)
         if n < REP_DAMPEN_START or not w or w in STRUCTURAL_WORDS or w in FUNCTION_WORDS:
@@ -1187,7 +1215,10 @@ class Window:
         share = count / float(n)
         if count < 2 or share < 0.25:
             return 1.0
-        return max(0.40, 1.0 - 1.2 * share)
+        # Slightly stronger than the original 1.2*share / 0.40 floor:
+        # high-strength learned drift words ("thinking"...) need more than a
+        # mild multiplier to lose to grounded input words. Never erases.
+        return max(0.25, 1.0 - 1.8 * share)
 
     def repeat_strength(self):
         """0..1 strength of the current dominant repeat (for proportional dampening)."""
@@ -3733,6 +3764,16 @@ class AllMynd:
         """
         if not self.is_valid_vocabulary_word(word):
             return
+        # Words dominating the visible replies get proportionally less
+        # reinforcement from ALL five learning paths (including autonomous
+        # self-questioning / simulated-user self-talk, which otherwise pump
+        # the same drift word toward the 3.0 ceiling). Dampen, never erase.
+        try:
+            pen = float(self.window.recent_word_penalty(word))
+        except Exception:
+            pen = 1.0
+        if factor > 1.0:
+            factor = 1.0 + (factor - 1.0) * pen
         current = self.word_strength[word]
         span = ceiling - floor
         headroom = max(0.0, (ceiling - current) / span) if span > 0 else 0.0
@@ -4199,7 +4240,19 @@ class AllMynd:
                         continue
                     if _rw and _w == _rw and _rstr >= 0.5:
                         continue
-                    _sim = float(initial_field @ _vec)
+                    # Drift words with high learned strength can look like
+                    # strong associative echoes on unrelated prompts. Apply
+                    # the same rolling-reply / opener dampeners used by word
+                    # picking, so echo tracks THIS input instead of becoming
+                    # a default "Thinking ..." opener. Never erases a word.
+                    try:
+                        _pen = (float(self.window.recent_word_penalty(_w))
+                                * float(self.window.start_penalty(_w)))
+                    except Exception:
+                        _pen = 1.0
+                    if _pen < 0.55:
+                        continue
+                    _sim = float(initial_field @ _vec) * _pen
                     if _sim > best_s:
                         best_s = _sim
                         best_w = _w
@@ -4540,7 +4593,13 @@ class AllMynd:
                 "exploratory": self.voice_generators.exploratory,
                 "playful": self.voice_generators.playful,
             }.get(voice_mode, self.voice_generators.fluent)
-            gen_input = user_input if not autonomous else "I am thinking"
+            # Autonomous breaths use their own internal prompt (a
+            # self-question or "tell me something"), not the literal
+            # "I am thinking" seed text, which otherwise injected
+            # "thinking" as an anchor on every self-generated turn
+            # (logged alongside user turns and reinforced back into
+            # word_strength).
+            gen_input = user_input
             baseline, candidates = self._generate_candidates(
                 voice_fn, gen_input, target_length, meta_settings, settled_field)
             _plan_idx = None
@@ -4945,6 +5004,19 @@ class AllMynd:
             except Exception:
                 pass
 
+            # Starter diversity: if a word has opened >=2 of the last 6
+            # replies, damp it when it would be the FIRST word of this reply.
+            # Only applies to a truly empty first clause, not to verbs after a
+            # subject or to later clauses.
+            if clause_i == 0 and words_used == 0 and len(clause_words) == 0:
+                try:
+                    candidates = [
+                        (w, s * float(self.window.start_penalty(w)))
+                        for w, s in candidates
+                    ]
+                except Exception:
+                    pass
+
             # In-response diversity: penalize words already used in this reply
             # (stronger for verbs; stronger on repeats). Keeps output from
             # collapsing into the same token chain within one turn.
@@ -5042,6 +5114,11 @@ class AllMynd:
                     and self.is_valid_vocabulary_word(w)):
                 if _rw and w == _rw and _rstr >= 0.5:
                     continue
+                try:
+                    if float(self.window.recent_word_penalty(w)) < 0.60:
+                        continue
+                except Exception:
+                    pass
                 anchor_words.append(w); seen_anchor.add(w)
         anchor_words = anchor_words[:4]
 
@@ -5059,9 +5136,12 @@ class AllMynd:
             subject = self._choose_subject(field_state)
             # Occasionally ground subject in a real input anchor (not pronoun soup).
             if anchor_words and random.random() < 0.30:
-                cand_subj = random.choice(anchor_words)
-                if cand_subj not in used_verbs and local_counts.get(cand_subj, 0) == 0:
-                    subject = cand_subj
+                fresh_subj = [aw for aw in anchor_words
+                              if self.window.start_penalty(aw) >= 0.99]
+                if fresh_subj:
+                    cand_subj = random.choice(fresh_subj)
+                    if cand_subj not in used_verbs and local_counts.get(cand_subj, 0) == 0:
+                        subject = cand_subj
 
             # Vary clause shape so output doesn't lock into "I/You verb ..." soup.
             # Anchor-led clauses are occasional only; mostly SV/fragment.
@@ -5093,15 +5173,23 @@ class AllMynd:
                     used_verbs.add(verb.lower())
                     if frame == "anchor_verb" and anchor_words:
                         fresh_anchors = [aw for aw in anchor_words
-                                         if local_counts.get(aw, 0) == 0 and aw.lower() != verb.lower()]
+                                         if local_counts.get(aw, 0) == 0 and aw.lower() != verb.lower()
+                                         and float(self.window.start_penalty(aw)) >= 0.99]
                         if not fresh_anchors:
                             frame = "sv"
                             clause_words = [subject, verb]
                             used = {note_direct(subject), verb.lower()}
                         else:
-                            lead = random.choice(fresh_anchors)
-                            clause_words = [lead, verb]
-                            used = {note_direct(lead), verb.lower()}
+                            fresh_leads = [aw for aw in fresh_anchors
+                                           if float(self.window.recent_word_penalty(aw)) >= 0.60]
+                            if not fresh_leads:
+                                frame = "sv"
+                                clause_words = [subject, verb]
+                                used = {note_direct(subject), verb.lower()}
+                            else:
+                                lead = random.choice(fresh_leads)
+                                clause_words = [lead, verb]
+                                used = {note_direct(lead), verb.lower()}
                     else:
                         clause_words = [subject, verb]
                         used = {note_direct(subject), verb.lower()}
@@ -5300,6 +5388,26 @@ class AllMynd:
                 pronoun_starts += 1
         if pronoun_starts >= 2:
             score -= 0.015 * (pronoun_starts - 1)
+        # Broader drift penalty: candidate-level dampening for ANY content word
+        # recurring across recent replies (not just the single dominant word),
+        # plus extra penalty when the opener is itself a repeated starter.
+        # Bounded: a grounded, non-recurring reply can still win clearly.
+        _win = getattr(self, "window", None)
+        if _win is not None:
+            try:
+                drift = 0.0
+                for w in set(words):
+                    pen = float(_win.recent_word_penalty(w))
+                    if pen < 0.99:
+                        share_in_reply = sum(1 for x in words if x == w) / len(words)
+                        drift += (1.0 - pen) * (0.04 + 0.08 * share_in_reply)
+                score -= min(0.12, drift)
+                low_first = low[0] if low else ""
+                sp = float(_win.start_penalty(low_first))
+                if sp < 0.99:
+                    score -= 0.05 * (1.0 - sp) / 0.75
+            except Exception:
+                pass
         # Penalize candidates that keep the currently-dominant repeated word.
         rep = getattr(getattr(self, "window", None), "_last_repeat", None)
         if rep:

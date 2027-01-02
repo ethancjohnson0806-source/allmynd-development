@@ -2536,7 +2536,14 @@ class IntegratedLearningSystem:
         ]
         self.learning_history = deque(maxlen=100)
         self.last_self_question = None
+        # Experiment 001 (dev-only): independent switches so autonomous
+        # breathing / world-model self-questioning / simulated-user self-talk
+        # can be enabled separately and attributed in traces. Defaults preserve
+        # prior behavior.
         self.autonomous_mode = True
+        self.autonomous_breathing_enabled = True
+        self.world_model_enabled = True
+        self.simulated_user_enabled = True
         self.silence_counter = 0
 
     def learn(self, presence, response_words, user_input):
@@ -2547,9 +2554,11 @@ class IntegratedLearningSystem:
         learning_signals['self'] = self._learn_from_self(response_words)
         if self.field.turn_count % 7 == 0:
             learning_signals['memory'] = self._learn_from_memory_replay()
-            learning_signals['world'] = self._learn_from_world_model()
+            if self.world_model_enabled:
+                learning_signals['world'] = self._learn_from_world_model()
         if self.field.turn_count % 5 == 0:
-            learning_signals['simulated'] = self._learn_from_simulated_user()
+            if self.simulated_user_enabled:
+                learning_signals['simulated'] = self._learn_from_simulated_user()
         combined = self._combine_learning_signals(learning_signals)
         self._apply_learning(combined)
         self.learning_history.append({
@@ -2685,7 +2694,7 @@ class IntegratedLearningSystem:
             self.field._reinforce_word_strength(word, factor)
 
     def autonomous_breath(self):
-        if not self.autonomous_mode:
+        if not (self.autonomous_mode and self.autonomous_breathing_enabled):
             return None
         self.silence_counter += 1
         if self.silence_counter >= AUTONOMY_INTERVAL:
@@ -2736,7 +2745,7 @@ class IntegratedLearningSystem:
     def status(self):
         lines = ["Integrated Learning System:"]
         lines.append(f"  Modes: {', '.join(f'{k}={v:.2f}' for k, v in self.learning_modes.items())}")
-        lines.append(f"  Autonomous: {self.autonomous_mode}")
+        lines.append(f"  Autonomous: {self.autonomous_mode} (breath={self.autonomous_breathing_enabled} world={self.world_model_enabled} simulated={self.simulated_user_enabled})")
         lines.append(f"  Silence counter: {self.silence_counter}")
         if self.learning_history:
             last = self.learning_history[-1]
@@ -6119,6 +6128,9 @@ class AllMynd:
                     "curvature": self.calculus.curvature,
                 },
                 "learning_modes": dict(self.learning_system.learning_modes),
+                "autonomous_breathing_enabled": bool(getattr(self.learning_system, "autonomous_breathing_enabled", True)),
+                "world_model_enabled": bool(getattr(self.learning_system, "world_model_enabled", True)),
+                "simulated_user_enabled": bool(getattr(self.learning_system, "simulated_user_enabled", True)),
                 "internal_thoughts": list(self.internal_thoughts),
                 "phrase_system": {
                     sig: {"surface": p.surface, "frequency": p.frequency}
@@ -6393,6 +6405,9 @@ class AllMynd:
             for k, v in data["learning_modes"].items():
                 if k in self.learning_system.learning_modes:
                     self.learning_system.learning_modes[k] = v
+        for k in ("autonomous_breathing_enabled", "world_model_enabled", "simulated_user_enabled"):
+            if k in data:
+                setattr(self.learning_system, k, bool(data.get(k)))
         if "internal_thoughts" in data:
             for thought in data["internal_thoughts"]:
                 self.internal_thoughts.append(thought)

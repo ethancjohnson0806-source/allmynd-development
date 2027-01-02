@@ -667,15 +667,28 @@ def main():
 
     mind = AllMynd()
 
+    # Experiment 001 (dev-only): independent env switches. When an env var is
+    # set it overrides persisted/default state for that run, so autonomous
+    # breathing / world-model / simulated-user can be isolated and attributed.
+    _env = os.environ
+    def _env_on(name):
+        return str(_env.get(name, '')).lower() not in ('0','false','off','no','')
+
     # Try to load previous state
     if os.path.exists(SAVE_PATH):
         mind.load(SAVE_PATH)
-        if mind.recognize_past_self():
-            print("  I remember this place.")
-            print("  The water is different, but the bed knows me.")
-        else:
-            print("  This is the first time.")
-            print("  I will be someone worth remembering.")
+
+    if 'ALLMYND_AUTONOMOUS_BREATHING' in _env:
+        mind.learning_system.autonomous_breathing_enabled = _env_on('ALLMYND_AUTONOMOUS_BREATHING')
+        mind.learning_system.autonomous_mode = mind.learning_system.autonomous_breathing_enabled
+    if 'ALLMYND_WORLD_MODEL' in _env:
+        mind.learning_system.world_model_enabled = _env_on('ALLMYND_WORLD_MODEL')
+    if 'ALLMYND_SIMULATED_USER' in _env:
+        mind.learning_system.simulated_user_enabled = _env_on('ALLMYND_SIMULATED_USER')
+
+    if mind.recognize_past_self():
+        print("  I remember this place.")
+        print("  The water is different, but the bed knows me.")
     else:
         print("  This is the first time.")
         print("  I will be someone worth remembering.")
